@@ -18,6 +18,15 @@ def utc_now():
     return datetime.now(timezone.utc)
 
 
+def normalized_datetime(value):
+    """Normalize mixed Runtime timestamps for safe duration calculations."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=datetime.now().astimezone().tzinfo)
+    return value.astimezone(timezone.utc)
+
+
 class ProjectionHealthStatus(str, Enum):
     HEALTHY = "Healthy"
     LAG = "Lag"
@@ -44,6 +53,7 @@ class TimelineView:
     details: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
+        object.__setattr__(self, "occurred_at", normalized_datetime(self.occurred_at))
         object.__setattr__(self, "details", MappingProxyType(dict(self.details)))
 
 
@@ -59,6 +69,10 @@ class NodeView:
     ability: str = ""
     artifact_ids: tuple[str, ...] = ()
     memory_ids: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "started_at", normalized_datetime(self.started_at))
+        object.__setattr__(self, "finished_at", normalized_datetime(self.finished_at))
 
     @property
     def elapsed_seconds(self):
@@ -88,8 +102,13 @@ class RuntimeSessionView:
     timeline: tuple[TimelineView, ...] = ()
     last_event_sequence: int = 0
     projection_version: ProjectionVersion | None = None
+    execution_mode: str = "NATIVE_GRAPH"
+    graph_origin: str = "NATIVE_TASK_GRAPH"
+    projection_source: str = "NATIVE_EXECUTION"
 
     def __post_init__(self):
+        object.__setattr__(self, "started_at", normalized_datetime(self.started_at))
+        object.__setattr__(self, "completed_at", normalized_datetime(self.completed_at))
         object.__setattr__(self, "current_runtime_state", RuntimeState(self.current_runtime_state))
         object.__setattr__(self, "nodes", MappingProxyType(dict(self.nodes)))
         object.__setattr__(self, "timeline", tuple(self.timeline))

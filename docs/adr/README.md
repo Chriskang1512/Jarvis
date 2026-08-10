@@ -27,6 +27,8 @@ architecture tracks. New v0.4 orchestration ADRs continue from 0014 onward.
 - 0039 - Execution Memory Architecture
 - 0040 - Provider-neutral Artifact Manager Architecture
 - 0041 - Dashboard Runtime Projection Architecture
+- 0042 - Runtime Analytics Architecture
+- 0043 - Unified Execution Observability Contract
 
 ## Sprint 18 Agent Core
 
@@ -38,6 +40,8 @@ ADR 0025 records the proposed `Experimental -> Stable -> Deprecated -> Sunset`
 capability lifecycle and its privacy-safe Telemetry boundary. It does not
 change runtime behavior yet.
 
+- [ADR 0046 — Unified Input Resolution and Clarification Contract](0046-unified-input-resolution-and-clarification-contract.md)
+
 ## Release Candidate Review
 
 ADR 0018 through ADR 0021 are accepted and align with v0.4.0-rc.1:
@@ -46,3 +50,5 @@ ADR 0018 through ADR 0021 are accepted and align with v0.4.0-rc.1:
 - Voice consumes `UnifiedResult.summary`.
 - Scheduler models task lifecycle and calls the Execution Kernel.
 - Agent Runtime coordinates Scheduler and Execution Kernel lifecycle.
+| [0044](0044-memory-assisted-planning-safety-contract.md) | Memory-Assisted Planning Safety Contract | Accepted |
+- [ADR 0045 — Memory Lifecycle and Retention Policy](0045-memory-lifecycle-and-retention-policy.md)

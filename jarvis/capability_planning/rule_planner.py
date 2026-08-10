@@ -68,7 +68,7 @@ class RulePlanner:
                 policy_block,
                 started,
             )
-        needed = capabilities_for_pattern(pattern)
+        needed = capabilities_for_pattern(pattern, text)
         missing_capabilities = [
             capability
             for capability in needed
@@ -172,12 +172,12 @@ def detect_pattern(text):
     return ""
 
 
-def capabilities_for_pattern(pattern):
-    return {
+def capabilities_for_pattern(pattern, text=""):
+    capabilities = {
         "weather": ("weather.get_forecast",),
         "calendar_summary": ("calendar.search_events", "system.format_result"),
         "contacts_search": ("contacts.search",),
-        "calendar_create": ("contacts.search", "calendar.create_event"),
+        "calendar_create": ("calendar.create_event",),
         "conditional_reminder": (
             "weather.get_forecast",
             "system.condition",
@@ -191,6 +191,26 @@ def capabilities_for_pattern(pattern):
             "mail.send",
         ),
     }[pattern]
+    if pattern == "calendar_create" and extract_person(text):
+        return ("contacts.search", "calendar.create_event")
+    return capabilities
+
+
+def explicitly_invites_attendees(text):
+    """Require explicit invitation language before creating attendees."""
+    normalized = str(text or "").lower().replace(" ", "")
+    return any(
+        token in normalized
+        for token in (
+            "초대해",
+            "초대해서",
+            "초대장보내",
+            "참석자로추가",
+            "참석자에추가",
+            "invite",
+            "addattendee",
+        )
+    )
 
 
 def blocked_by_policy(pattern, policy):
@@ -239,7 +259,8 @@ def required_missing_inputs(pattern, request):
         require("contacts.search", "query", extract_person(text))
     if pattern == "calendar_create":
         require("calendar.create_event", "time", slot(context, "time") or context.temporal.time)
-        require("contacts.search", "query", extract_person(text))
+        if extract_person(text):
+            require("contacts.search", "query", extract_person(text))
         require("calendar.create_event", "title", extract_title(text))
     if pattern == "conditional_reminder":
         require("reminder.create", "datetime", reminder_datetime(request))
@@ -258,7 +279,7 @@ def required_missing_inputs(pattern, request):
 
 
 def build_pattern_graph(pattern, request):
-    node_specs = capabilities_for_pattern(pattern)
+    node_specs = capabilities_for_pattern(pattern, request.goal.original_input)
     nodes = []
     edges = []
     context = request.semantic_context
@@ -496,10 +517,13 @@ def rule_inputs(pattern, capability_id, context, text, prior_nodes):
             context, "time", context.temporal.time, "string"
         )
         values["title"] = literal_binding(extract_title(text), "string")
-        if prior_nodes:
+        if prior_nodes and extract_person(text):
             source = prior_nodes[-1]
             values["participants"] = node_binding(
                 source, "contacts", "ContactList"
+            )
+            values["send_invitations"] = literal_binding(
+                explicitly_invites_attendees(text), "boolean"
             )
     elif capability_id == "system.format_result":
         source = prior_nodes[-1]

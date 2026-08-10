@@ -25,6 +25,9 @@ Runtime (source of truth)
 ```
 
 - Dashboard never receives Runtime command or mutation authority.
+- Legacy Direct `RuntimeTask` events are adapted into the same Session and Node
+  read model used by Native Graph execution. This is an observability adapter;
+  it does not route, execute, retry, or authorize the task.
 - Projection models are immutable and have an independent schema/runtime version.
 - Every observed event receives a monotonically increasing `eventSequence`.
 - Timeline order is based on that sequence, not browser arrival time.

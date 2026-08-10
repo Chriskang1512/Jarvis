@@ -8,6 +8,7 @@ from enum import Enum
 import hashlib
 import json
 import random
+import re
 from typing import Any
 from uuid import uuid4
 
@@ -1093,7 +1094,15 @@ def normalize_mapping(value):
 
 def canonical_value(value):
     if isinstance(value, str):
-        return value.strip().lower()
+        normalized = value.strip().lower()
+        time_match = re.fullmatch(
+            r"(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?",
+            normalized,
+        )
+        if time_match:
+            hour, minute, second = time_match.groups()
+            return f"{int(hour):02d}:{minute}:{second or '00'}"
+        return normalized
     return value
 
 

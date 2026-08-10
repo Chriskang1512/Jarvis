@@ -322,6 +322,8 @@ class TaskStateMachine:
                 trace_id=task.trace_id,
                 correlation_id=task.correlation_id,
                 payload={
+                    "session_id": task.id,
+                    "goal": task.goal,
                     "task_id": task.id,
                     "transition_id": record.transition_id,
                     "previous_state": record.from_state.value,
@@ -336,6 +338,24 @@ class TaskStateMachine:
                     "checkpoint_fingerprint": checkpoint.checkpoint_fingerprint,
                     "trace_id": task.trace_id,
                     "correlation_id": task.correlation_id,
+                    "duration_ms": task.duration_ms,
+                    "retry_count": task.retry_count,
+                    "current_step": task.current_step,
+                    "completed_steps": list(task.completed_steps),
+                    "failed_steps": list(task.failed_steps),
+                    "step_records": [
+                        {
+                            "step_index": item.step_index,
+                            "tool_name": item.tool_name,
+                            "action": item.action,
+                            "status": item.status.value,
+                            "attempts": item.attempts,
+                            "duration_ms": item.duration_ms,
+                            "provider": item.provider,
+                            "failure_reason": item.failure_reason,
+                        }
+                        for item in task.step_records
+                    ],
                 },
             )
         )

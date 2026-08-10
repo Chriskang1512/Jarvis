@@ -64,6 +64,8 @@ def map_google_exception(error):
         return GoogleProviderError(AUTH_REQUIRED)
     if status in {403}:
         return GoogleProviderError(PERMISSION_DENIED)
+    if status in {400, 422}:
+        return GoogleProviderError(INVALID_PROVIDER_RESPONSE)
     if status in {404, 410}:
         return GoogleProviderError(EVENT_NOT_FOUND)
     if status in {408, 504} or "timeout" in text:

@@ -30,6 +30,24 @@ from .search import (
     SemanticSearchProvider,
 )
 from .service import ExecutionMemoryService
+from .lifecycle import (
+    MemoryLifecycleMetadata,
+    MemoryLifecyclePolicy,
+    MemoryLifecycleService,
+    MemoryLifecycleState,
+    MemoryScope,
+)
+from .planning import (
+    MemoryRankingPolicy,
+    PlannerMemoryAssistance,
+    PlannerMemoryAssistant,
+    PlannerMemoryQuery,
+    PlannerMemoryTrace,
+    RankedMemoryCandidate,
+    RevalidationResult,
+    build_memory_query,
+    revalidate_hint,
+)
 
 __all__ = [
     "CURRENT_EXECUTION_MEMORY_SCHEMA_VERSION",
@@ -45,12 +63,26 @@ __all__ = [
     "MemoryConfidence",
     "MemoryFactType",
     "MemoryIndexer",
+    "MemoryLifecycleMetadata",
+    "MemoryLifecyclePolicy",
+    "MemoryLifecycleService",
+    "MemoryLifecycleState",
+    "MemoryScope",
     "MemoryProvenance",
     "MemoryRedactor",
     "MemoryRetentionPolicy",
     "MemorySearch",
     "MemorySearchResult",
     "PlannerHint",
+    "PlannerMemoryAssistance",
+    "PlannerMemoryAssistant",
+    "PlannerMemoryQuery",
+    "PlannerMemoryTrace",
+    "MemoryRankingPolicy",
+    "RankedMemoryCandidate",
+    "RevalidationResult",
+    "build_memory_query",
+    "revalidate_hint",
     "RetentionClass",
     "SQLiteExecutionMemoryRepository",
     "SQLiteExecutionMemoryMigrationRunner",

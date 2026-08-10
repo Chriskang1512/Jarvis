@@ -12,6 +12,7 @@ class CalendarQuery:
     description: str = ""
     location: str = ""
     participants: list[str] = field(default_factory=list)
+    send_invitations: bool = False
     raw_text: str = ""
     event_id: str = ""
     time_min: object = None

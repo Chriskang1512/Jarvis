@@ -27,6 +27,9 @@ def session_to_dict(value):
         "timeline": [timeline_to_dict(item) for item in value.timeline],
         "lastEventSequence": value.last_event_sequence,
         "projectionVersion": version_to_dict(value.projection_version),
+        "executionMode": value.execution_mode,
+        "graphOrigin": value.graph_origin,
+        "projectionSource": value.projection_source,
     }
 
 
@@ -94,6 +97,9 @@ def session_from_dict(value):
             datetime.fromisoformat(version["generatedAt"]) if version.get("generatedAt") else datetime.now().astimezone(),
             version.get("runtimeVersion", "v1.5"),
         ),
+        execution_mode=value.get("executionMode", "UNKNOWN"),
+        graph_origin=value.get("graphOrigin", "UNKNOWN"),
+        projection_source=value.get("projectionSource", "UNKNOWN"),
     )
 
 

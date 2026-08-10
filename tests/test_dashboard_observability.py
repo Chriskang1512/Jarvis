@@ -84,12 +84,21 @@ class TestDashboardObservability(unittest.TestCase):
     def test_runtime_lock_owner_is_projected(self):
         self.hub.record(
             "runtime.lock.acquired",
-            {"owner": "dashboard", "queued": 2},
+            {
+                "owner": "dashboard",
+                "queued": 2,
+                "conversation_id": "CONV-1",
+                "started_at": "2026-08-05T22:37:53.439+09:00",
+            },
         )
         runtime = self.get_json("/api/status")["runtime"]
         self.assertEqual(runtime["turn_owner"], "DASHBOARD")
         self.assertTrue(runtime["turn_busy"])
         self.assertEqual(runtime["turn_queued"], 2)
+        self.assertEqual(
+            runtime["interaction_started_at"],
+            "2026-08-05T22:37:53.439+09:00",
+        )
 
         self.hub.record(
             "runtime.lock.released",
@@ -98,6 +107,28 @@ class TestDashboardObservability(unittest.TestCase):
         runtime = self.get_json("/api/status")["runtime"]
         self.assertEqual(runtime["turn_owner"], "")
         self.assertFalse(runtime["turn_busy"])
+        self.assertEqual(
+            runtime["interaction_started_at"],
+            "2026-08-05T22:37:53.439+09:00",
+        )
+
+        self.hub.record(
+            "runtime.lock.acquired",
+            {
+                "owner": "voice",
+                "conversation_id": "CONV-1",
+                "started_at": "2026-08-05T22:38:15.250+09:00",
+            },
+        )
+        runtime = self.get_json("/api/status")["runtime"]
+        self.assertEqual(
+            runtime["interaction_started_at"],
+            "2026-08-05T22:37:53.439+09:00",
+        )
+
+        self.hub.record("voice.wake.state", {"state": "ready"})
+        runtime = self.get_json("/api/status")["runtime"]
+        self.assertEqual(runtime["interaction_started_at"], "")
 
     def test_language_context_is_projected_to_runtime_status(self):
         self.hub.record(

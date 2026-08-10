@@ -136,6 +136,7 @@ class TaskStepRecord:
     started_at: str = ""
     completed_at: str = ""
     duration_ms: int = 0
+    provider: str = ""
 
 
 @dataclass(frozen=True)
@@ -258,6 +259,7 @@ class RuntimeTask:
                     "started_at": record.started_at,
                     "completed_at": record.completed_at,
                     "duration_ms": record.duration_ms,
+                    "provider": record.provider,
                 }
                 for record in self.step_records
             ],

@@ -81,6 +81,15 @@ class TestGoalContextFoundation(unittest.TestCase):
         self.assertEqual("15:00:00", temporal.time)
         self.assertEqual("PT1H", temporal.duration)
 
+    def test_spoken_korean_clock_time_is_normalized_for_goal_planning(self):
+        result = self.parser().parse(
+            "내일 오후 세 시에 아야 만나기 일정 등록해",
+            intent_context=INTENT_CONTEXT,
+        )
+
+        self.assertEqual("2026-07-29", result.goal.context.temporal.date)
+        self.assertEqual("15:00:00", result.goal.context.temporal.time)
+
     def test_current_turn_entity_is_available_to_follow_up(self):
         engine = ConversationContextEngine()
         engine.save(

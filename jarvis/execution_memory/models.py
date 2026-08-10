@@ -141,7 +141,7 @@ class MemorySearchResult:
 
 @dataclass(frozen=True)
 class PlannerHint:
-    """Sprint 1 contract only. This model is not injected into Planner."""
+    """Advisory planning experience that must be revalidated before use."""
 
     hint_id: str
     query_goal_id: str
@@ -156,3 +156,23 @@ class PlannerHint:
     confidence: float = 0.0
     created_at: datetime = field(default_factory=utc_now)
     expires_at: datetime | None = None
+    successful_patterns: tuple[str, ...] = ()
+    failed_patterns: tuple[str, ...] = ()
+    recommended_steps: tuple[str, ...] = ()
+    steps_to_avoid: tuple[str, ...] = ()
+    reusable_bindings: Mapping[str, Any] = field(default_factory=dict)
+    artifact_references: tuple[str, ...] = ()
+    ranking_score: float = 0.0
+
+    def __post_init__(self):
+        object.__setattr__(self, "source_memory_ids", tuple(self.source_memory_ids))
+        object.__setattr__(self, "reusable_patterns", tuple(self.reusable_patterns))
+        object.__setattr__(self, "known_failures", tuple(self.known_failures))
+        object.__setattr__(self, "known_successful_steps", tuple(self.known_successful_steps))
+        object.__setattr__(self, "required_revalidation", tuple(self.required_revalidation))
+        object.__setattr__(self, "successful_patterns", tuple(self.successful_patterns))
+        object.__setattr__(self, "failed_patterns", tuple(self.failed_patterns))
+        object.__setattr__(self, "recommended_steps", tuple(self.recommended_steps))
+        object.__setattr__(self, "steps_to_avoid", tuple(self.steps_to_avoid))
+        object.__setattr__(self, "reusable_bindings", MappingProxyType(dict(self.reusable_bindings)))
+        object.__setattr__(self, "artifact_references", tuple(self.artifact_references))

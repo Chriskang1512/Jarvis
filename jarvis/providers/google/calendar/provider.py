@@ -284,7 +284,7 @@ def update_google_event_body(query, timezone_name):
     title = str(getattr(query, "title", "") or "").strip()
     description = str(getattr(query, "description", "") or "").strip()
     location = str(getattr(query, "location", "") or "").strip()
-    participants = [str(value).strip() for value in getattr(query, "participants", []) or [] if str(value).strip()]
+    participants = participant_emails(getattr(query, "participants", []) or [])
 
     if title:
         body["summary"] = title
@@ -295,11 +295,8 @@ def update_google_event_body(query, timezone_name):
     if location:
         body["location"] = location
 
-    if participants:
-        attendees = [{"email": value} for value in participants if "@" in value]
-
-        if attendees:
-            body["attendees"] = attendees
+    if participants and bool(getattr(query, "send_invitations", False)):
+        body["attendees"] = [{"email": value} for value in participants]
 
     date_value = str(getattr(query, "date", "") or "").strip()
     time_value = str(getattr(query, "time", "") or "").strip()
@@ -333,6 +330,27 @@ def update_google_event_body(query, timezone_name):
         }
 
     return body
+
+
+def participant_emails(values):
+    """Return valid attendee emails from provider-neutral participant values."""
+    emails = []
+    for value in values:
+        candidates = ()
+        if isinstance(value, dict):
+            candidates = value.get("emails") or ()
+        elif not isinstance(value, str) and hasattr(value, "emails"):
+            candidates = getattr(value, "emails") or ()
+        elif isinstance(value, str):
+            candidates = (value,)
+
+        if isinstance(candidates, str):
+            candidates = (candidates,)
+        for candidate in candidates:
+            email = str(candidate or "").strip()
+            if "@" in email and email not in emails:
+                emails.append(email)
+    return emails
 
 
 def combine_query_datetime(date_value, time_value, timezone_name):

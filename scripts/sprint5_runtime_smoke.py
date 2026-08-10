@@ -46,7 +46,7 @@ class EventCollector:
         self.events.append(event)
 
 
-def run(stage):
+def run(stage, *, event_bus=None):
     provider = (
         TimeoutOnceWeatherProvider()
         if stage == "retry"
@@ -87,7 +87,7 @@ def run(stage):
         max_nodes=request.planning_policy.max_nodes,
     )
     collector = EventCollector()
-    event_bus = InMemoryEventBus()
+    event_bus = event_bus or InMemoryEventBus()
     event_bus.subscribe("*", collector.handle)
     executor = GraphExecutor(
         CapabilityExecutionAdapter(ability_registry),

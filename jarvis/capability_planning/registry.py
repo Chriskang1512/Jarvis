@@ -81,6 +81,7 @@ DEFAULT_SCHEMAS = {
             CapabilityInputDefinition("time", "string", True),
             CapabilityInputDefinition("title", "string", True),
             CapabilityInputDefinition("participants", "ContactList", False),
+            CapabilityInputDefinition("send_invitations", "boolean", False),
         ),
         (
             CapabilityOutputDefinition(

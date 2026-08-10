@@ -29,7 +29,13 @@ from jarvis.graph_execution import CapabilityExecutionAdapter, GraphExecutor
 from jarvis.artifacts import ArtifactManager, SQLiteArtifactRepository
 from jarvis.execution_memory import (
     ExecutionMemoryService,
+    PlannerMemoryAssistant,
     SQLiteExecutionMemoryRepository,
+)
+from jarvis.runtime_analytics import (
+    RuntimeAnalyticsAggregator,
+    SafeRuntimeAnalyticsHandler,
+    SQLiteAnalyticsRepository,
 )
 from jarvis.memory import (
     MemoryManager,
@@ -112,6 +118,22 @@ def main():
             publish=observability_hub.publish_projection,
         ).handle_event,
     )
+    analytics_repository = SQLiteAnalyticsRepository(
+        config.memory_store.sqlite_path
+    )
+    analytics_aggregator = RuntimeAnalyticsAggregator(analytics_repository)
+    event_bus.subscribe(
+        "*",
+        SafeRuntimeAnalyticsHandler(
+            analytics_aggregator,
+            on_failure=lambda error_type: observability_hub.record(
+                "runtime.analytics.aggregation_failed",
+                {"error_type": error_type},
+                category="analytics",
+                level="ERROR",
+            ),
+        ).handle_event,
+    )
     memory_manager = MemoryManager(
         provider=SQLiteMemoryProvider(config.memory_store.sqlite_path),
         session_id=voice_session.session_id,
@@ -147,14 +169,22 @@ def main():
     artifact_repository = SQLiteArtifactRepository(
         config.memory_store.sqlite_path
     )
+    execution_memory_service = ExecutionMemoryService(
+        SQLiteExecutionMemoryRepository(config.memory_store.sqlite_path),
+        event_bus=event_bus,
+    )
+    try:
+        execution_memory_service.lifecycle.evaluate()
+    except Exception as error:
+        trace_event("execution_memory.lifecycle.failure", error_type=type(error).__name__)
+    planner_memory_assistant = PlannerMemoryAssistant(
+        execution_memory_service,
+        event_bus=event_bus,
+    )
     graph_executor = GraphExecutor(
         CapabilityExecutionAdapter(tool_registry.ability_registry),
         event_bus=event_bus,
-        execution_memory=ExecutionMemoryService(
-            SQLiteExecutionMemoryRepository(
-                config.memory_store.sqlite_path
-            )
-        ),
+        execution_memory=execution_memory_service,
         artifact_manager=ArtifactManager(artifact_repository),
         verification_enabled=is_native_reliability_enabled(
             "JARVIS_NATIVE_VERIFICATION_ENABLED", default=True
@@ -172,6 +202,7 @@ def main():
         user_preferences={"location": config.weather.default_location},
         native_execution_enabled=native_execution_enabled,
         graph_executor=graph_executor,
+        memory_assistant=planner_memory_assistant,
     )
     tool_dispatcher = RuntimeToolDispatcher(
         registry=tool_registry,
@@ -222,6 +253,9 @@ def main():
             artifact_repository=artifact_repository,
             projection_repository=projection_repository,
             projection_engine=projection_engine,
+            analytics_repository=analytics_repository,
+            analytics_aggregator=analytics_aggregator,
+            execution_memory_service=execution_memory_service,
         ).start()
         observability_hub.runtime.update(
             {

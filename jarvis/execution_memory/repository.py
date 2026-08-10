@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Protocol
 
 from .serialization import record_from_dict, record_to_dict
+from .lifecycle import MemoryLifecycleMetadata, MemoryLifecycleState, MemoryScope
 
-CURRENT_SQLITE_SCHEMA_VERSION = 1
+CURRENT_SQLITE_SCHEMA_VERSION = 2
 SCHEMA_COMPONENT = "execution_memory"
 
 
@@ -18,14 +19,18 @@ class ExecutionMemoryRepository(Protocol):
     def add(self, record): ...
     def get(self, record_id): ...
     def get_by_execution(self, execution_id, summary_version=1): ...
-    def list(self, limit=100): ...
+    def list(self, limit=100, include_inactive=False): ...
     def search_metadata(self, query="", history_types=(), limit=20): ...
+    def get_lifecycle(self, record_id): ...
+    def save_lifecycle(self, metadata): ...
+    def list_lifecycle(self, limit=100): ...
 
 
 class InMemoryExecutionMemoryRepository:
     def __init__(self):
         self.records = {}
         self.unique = {}
+        self.lifecycle = {}
 
     def add(self, record):
         existing_id = self.unique.get(record.unique_key)
@@ -42,12 +47,24 @@ class InMemoryExecutionMemoryRepository:
         record_id = self.unique.get(f"{execution_id}:{summary_version}")
         return self.records.get(record_id) if record_id else None
 
-    def list(self, limit=100):
+    def list(self, limit=100, include_inactive=False):
+        searchable = {MemoryLifecycleState.ACTIVE, MemoryLifecycleState.PROMOTED}
         return sorted(
-            self.records.values(),
+            (record for record in self.records.values() if include_inactive or
+             self.lifecycle.get(record.record_id, MemoryLifecycleMetadata(record.record_id)).lifecycle_state in searchable),
             key=lambda item: item.created_at,
             reverse=True,
         )[: max(1, int(limit))]
+
+    def get_lifecycle(self, record_id):
+        return self.lifecycle.get(str(record_id))
+
+    def save_lifecycle(self, metadata):
+        self.lifecycle[metadata.record_id] = metadata
+        return metadata
+
+    def list_lifecycle(self, limit=100):
+        return sorted(self.lifecycle.values(), key=lambda item: item.updated_at, reverse=True)[:max(1, int(limit))]
 
     def search_metadata(self, query="", history_types=(), limit=20):
         query = str(query or "").casefold()
@@ -147,14 +164,49 @@ class SQLiteExecutionMemoryRepository:
             ).fetchone()
         return record_from_dict(json.loads(row[0])) if row else None
 
-    def list(self, limit=100):
+    def list(self, limit=100, include_inactive=False):
+        state_clause = "" if include_inactive else (
+            " WHERE COALESCE(l.lifecycle_state, 'ACTIVE') IN ('ACTIVE', 'PROMOTED')"
+        )
         with self.session() as connection:
             rows = connection.execute(
-                "SELECT record_json FROM execution_memories "
-                "ORDER BY created_at DESC LIMIT ?",
+                "SELECT m.record_json FROM execution_memories m LEFT JOIN "
+                "execution_memory_lifecycle l ON l.record_id = m.record_id" +
+                state_clause + " ORDER BY m.created_at DESC LIMIT ?",
                 (max(1, int(limit)),),
             ).fetchall()
         return [record_from_dict(json.loads(row[0])) for row in rows]
+
+    def get_lifecycle(self, record_id):
+        with self.session() as connection:
+            row = connection.execute(
+                "SELECT lifecycle_json FROM execution_memory_lifecycle WHERE record_id = ?",
+                (str(record_id),),
+            ).fetchone()
+        return lifecycle_from_dict(json.loads(row[0])) if row else None
+
+    def save_lifecycle(self, metadata):
+        payload = lifecycle_to_dict(metadata)
+        with self.session() as connection:
+            connection.execute(
+                """INSERT INTO execution_memory_lifecycle
+                (record_id, lifecycle_state, lifecycle_json, updated_at)
+                VALUES (?, ?, ?, ?) ON CONFLICT(record_id) DO UPDATE SET
+                lifecycle_state=excluded.lifecycle_state,
+                lifecycle_json=excluded.lifecycle_json,
+                updated_at=excluded.updated_at""",
+                (metadata.record_id, metadata.lifecycle_state.value,
+                 json.dumps(payload, sort_keys=True), metadata.updated_at.isoformat()),
+            )
+        return metadata
+
+    def list_lifecycle(self, limit=100):
+        with self.session() as connection:
+            rows = connection.execute(
+                "SELECT lifecycle_json FROM execution_memory_lifecycle ORDER BY updated_at DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [lifecycle_from_dict(json.loads(row[0])) for row in rows]
 
     def search_metadata(self, query="", history_types=(), limit=20):
         clauses = []
@@ -166,8 +218,11 @@ class SQLiteExecutionMemoryRepository:
         values.append(max(1, int(limit) * 5))
         with self.session() as connection:
             rows = connection.execute(
-                "SELECT record_json FROM execution_memories"
-                f"{where} ORDER BY created_at DESC LIMIT ?",
+                "SELECT m.record_json FROM execution_memories m LEFT JOIN execution_memory_lifecycle l "
+                "ON l.record_id=m.record_id" +
+                (f" WHERE {' AND '.join(clauses)} AND" if clauses else " WHERE") +
+                " COALESCE(l.lifecycle_state, 'ACTIVE') IN ('ACTIVE','PROMOTED') "
+                "ORDER BY m.created_at DESC LIMIT ?",
                 values,
             ).fetchall()
         records = [record_from_dict(json.loads(row[0])) for row in rows]
@@ -261,6 +316,22 @@ class SQLiteExecutionMemoryMigrationRunner:
             )
             """
         )
+
+    @staticmethod
+    def migrate_1_to_2(connection):
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS execution_memory_lifecycle (
+                record_id TEXT PRIMARY KEY,
+                lifecycle_state TEXT NOT NULL,
+                lifecycle_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(record_id) REFERENCES execution_memories(record_id)
+            )"""
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_execution_memory_lifecycle_state "
+            "ON execution_memory_lifecycle(lifecycle_state, updated_at)"
+        )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_execution_memory_search "
             "ON execution_memories(goal_id, outcome, created_at)"
@@ -293,3 +364,40 @@ class SQLiteExecutionMemoryMigrationRunner:
                 "Execution Memory database schema is inconsistent; "
                 f"missing columns: {', '.join(sorted(missing))}"
             )
+        lifecycle_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='execution_memory_lifecycle'"
+        ).fetchone()
+        if not lifecycle_table:
+            raise RuntimeError("Execution Memory lifecycle schema is missing")
+
+
+def lifecycle_to_dict(item):
+    return {
+        "recordId": item.record_id, "lifecycleState": item.lifecycle_state.value,
+        "scope": item.scope.value, "createdAt": item.created_at.isoformat(),
+        "lastAccessedAt": item.last_accessed_at.isoformat() if item.last_accessed_at else None,
+        "lastUsedAt": item.last_used_at.isoformat() if item.last_used_at else None,
+        "accessCount": item.access_count, "selectedCount": item.selected_count,
+        "usedCount": item.used_count, "revalidationPassed": item.revalidation_passed,
+        "revalidationFailed": item.revalidation_failed, "successCount": item.success_count,
+        "failureCount": item.failure_count, "confidenceScore": item.confidence_score,
+        "expiresAt": item.expires_at.isoformat() if item.expires_at else None,
+        "automaticDeletionAllowed": item.automatic_deletion_allowed,
+        "stateChangedAt": item.state_changed_at.isoformat(), "updatedAt": item.updated_at.isoformat(),
+    }
+
+
+def lifecycle_from_dict(data):
+    from datetime import datetime
+    parse = lambda value: datetime.fromisoformat(value) if value else None
+    return MemoryLifecycleMetadata(
+        str(data["recordId"]), MemoryLifecycleState(data.get("lifecycleState", "ACTIVE")),
+        MemoryScope(data.get("scope", "EXECUTION")), parse(data["createdAt"]),
+        parse(data.get("lastAccessedAt")), parse(data.get("lastUsedAt")),
+        int(data.get("accessCount", 0)), int(data.get("selectedCount", 0)),
+        int(data.get("usedCount", 0)), int(data.get("revalidationPassed", 0)),
+        int(data.get("revalidationFailed", 0)), int(data.get("successCount", 0)),
+        int(data.get("failureCount", 0)), int(data.get("confidenceScore", 50)),
+        parse(data.get("expiresAt")), bool(data.get("automaticDeletionAllowed", False)),
+        parse(data["stateChangedAt"]), parse(data["updatedAt"]),
+    )

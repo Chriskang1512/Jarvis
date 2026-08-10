@@ -117,6 +117,25 @@ class TestReliableGraphExecution(unittest.TestCase):
         self.assertEqual(VerificationStatus.PASSED, passed.status)
         self.assertEqual(VerificationStatus.FAILED, failed.status)
 
+    def test_semantic_time_ignores_optional_seconds(self):
+        node = TaskNode(
+            "create",
+            NodeType.CAPABILITY,
+            "calendar.create_event",
+            "create_event",
+            inputs={"time": literal("15:00:00")},
+            outputs={"event": OutputDefinition("event", "CalendarEvent")},
+            verification_policy=VerificationPolicy(VerificationLevel.SEMANTIC),
+        )
+
+        result = NodeResultVerifier().verify(
+            node,
+            {"time": "15:00:00"},
+            {"event": {"time": "15:00"}},
+        )
+
+        self.assertEqual(VerificationStatus.PASSED, result.status)
+
     def test_retry_controller_backoff_and_jitter(self):
         controller = RetryController(random_source=random.Random(3))
         fixed = RetryPolicy(

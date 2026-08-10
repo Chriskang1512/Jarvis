@@ -143,7 +143,15 @@ class CapabilityExecutionAdapter:
         result = ability.execute(payload)
         if isinstance(result, AbilityResult):
             if not result.success:
-                raise RuntimeError(result.error or f"{node.capability_id} failed")
+                error_code = str(
+                    getattr(result.data, "error_code", "")
+                    or result.metadata.get("error_code", "")
+                    or ""
+                )
+                message = result.error or f"{node.capability_id} failed"
+                raise RuntimeError(
+                    f"{error_code}: {message}" if error_code else message
+                )
             return result.data
         return result
 
@@ -226,11 +234,14 @@ class GraphExecutor:
         validation_report,
         *,
         confirmed_node_ids=(),
+        rejected_node_ids=(),
         correlation_id="",
         binding_context=None,
         session=None,
         goal=None,
         success_criteria_mappings=(),
+        planner_duration_ms=0,
+        observed_timings_ms=None,
     ):
         verified = self.snapshot_verifier.verify(
             snapshot, graph, validation_report
@@ -267,11 +278,20 @@ class GraphExecutor:
             verified_at=datetime.now(timezone.utc).isoformat(),
             )
             session = GraphExecutionSession.create(graph, snapshot)
+            session.planner_duration_ms = max(0, int(planner_duration_ms))
+            session.observed_timings_ms.update(
+                dict(observed_timings_ms or {})
+            )
             session.started_at = datetime.now(timezone.utc)
             session.state = GraphExecutionState.RUNNING
             self.emit_session("runtime.execution.session_created", session, correlation_id)
             self.checkpoint_store.save(session)
         else:
+            session.observed_timings_ms.update(
+                dict(observed_timings_ms or {})
+            )
+            if session.planner_duration_ms == 0:
+                session.planner_duration_ms = max(0, int(planner_duration_ms))
             if (
                 session.snapshot_id != snapshot.snapshot_id
                 or session.graph_id != graph.graph_id
@@ -400,8 +420,38 @@ class GraphExecutor:
                     recovery_actions=actions,
                 )
             confirmed = set(confirmed_node_ids)
+            rejected = set(rejected_node_ids)
             for waiting_node_id, record in session.node_records.items():
                 if record.state == NodeExecutionState.WAITING_FOR_PERMISSION:
+                    if waiting_node_id in rejected:
+                        node = graph.node(waiting_node_id)
+                        now = datetime.now(timezone.utc)
+                        if session.permission_wait_started_at is not None:
+                            session.permission_wait_seconds += max(
+                                0.0,
+                                (now - session.permission_wait_started_at).total_seconds(),
+                            )
+                            session.permission_wait_started_at = None
+                        session.append_timeline(
+                            "permission_denied",
+                            waiting_node_id,
+                            reason="user_rejected",
+                        )
+                        self.emit_session(
+                            "runtime.execution.permission_resolved",
+                            session,
+                            correlation_id,
+                            node_id=waiting_node_id,
+                            resolution="denied",
+                        )
+                        return self.fail(
+                            graph,
+                            session,
+                            node,
+                            "Permission denied by user.",
+                            correlation_id,
+                            outcome=ExecutionOutcome.PERMISSION_DENIED,
+                        )
                     record.state = NodeExecutionState.PENDING
                     if waiting_node_id in confirmed:
                         self.emit_session(
@@ -597,7 +647,10 @@ class GraphExecutor:
         session.completed_at = datetime.now(timezone.utc)
         session.append_timeline("session_completed")
         graph_outputs = self.collect_graph_outputs(graph, session)
+        artifact_started = time.perf_counter()
         artifacts = self.capture_artifacts(graph, session, correlation_id)
+        artifact_duration = time.perf_counter() - artifact_started
+        self.finalize_observed_timings(session)
         session.summary = ExecutionSummary.create(
             graph,
             session,
@@ -605,12 +658,31 @@ class GraphExecutor:
             outcome=execution_outcome,
             goal_verification_status=goal_result.status,
             artifacts=artifacts,
+            artifact_duration_seconds=artifact_duration,
         )
-        self.remember_execution(
+        memory_started = time.perf_counter()
+        memory_record = self.remember_execution(
             graph,
             session,
             goal=goal,
             correlation_id=correlation_id,
+        )
+        session.summary = replace(
+            session.summary,
+            memory_duration_seconds=max(
+                0.0, time.perf_counter() - memory_started
+            ),
+            memory_persist_ms=max(
+                0.0, time.perf_counter() - memory_started
+            ) * 1000,
+            artifact_persist_ms=artifact_duration * 1000,
+            total_wall_ms=(
+                session.summary.total_wall_ms
+                + artifact_duration * 1000
+                + max(0.0, time.perf_counter() - memory_started) * 1000
+                if session.summary.total_wall_ms is not None else None
+            ),
+            memory_created=1 if memory_record is not None else 0,
         )
         self.checkpoint_store.save(session)
         self.emit_session(
@@ -992,7 +1064,10 @@ class GraphExecutor:
             error_category=error_category.value,
         )
         graph_outputs = self.collect_graph_outputs(graph, session)
+        artifact_started = time.perf_counter()
         artifacts = self.capture_artifacts(graph, session, correlation_id)
+        artifact_duration = time.perf_counter() - artifact_started
+        self.finalize_observed_timings(session)
         session.summary = ExecutionSummary.create(
             graph,
             session,
@@ -1000,11 +1075,30 @@ class GraphExecutor:
             outcome=outcome,
             goal_verification_status=goal_verification_status,
             artifacts=artifacts,
+            artifact_duration_seconds=artifact_duration,
         )
-        self.remember_execution(
+        memory_started = time.perf_counter()
+        memory_record = self.remember_execution(
             graph,
             session,
             correlation_id=correlation_id,
+        )
+        session.summary = replace(
+            session.summary,
+            memory_duration_seconds=max(
+                0.0, time.perf_counter() - memory_started
+            ),
+            memory_persist_ms=max(
+                0.0, time.perf_counter() - memory_started
+            ) * 1000,
+            artifact_persist_ms=artifact_duration * 1000,
+            total_wall_ms=(
+                session.summary.total_wall_ms
+                + artifact_duration * 1000
+                + max(0.0, time.perf_counter() - memory_started) * 1000
+                if session.summary.total_wall_ms is not None else None
+            ),
+            memory_created=1 if memory_record is not None else 0,
         )
         self.checkpoint_store.save(session)
         self.emit_session(
@@ -1020,6 +1114,14 @@ class GraphExecutor:
             error=error,
             summary=session.summary,
         )
+
+    @staticmethod
+    def finalize_observed_timings(session):
+        prefix = session.observed_timings_ms.get("runtimePrefixMs")
+        if prefix is not None:
+            session.observed_timings_ms["totalWallMs"] = max(
+                0.0, float(prefix) + session.duration_seconds * 1000
+            )
 
     def remember_execution(
         self,
@@ -1038,6 +1140,7 @@ class GraphExecutor:
                 graph=graph,
                 session=session,
                 goal=goal,
+                correlation_id=correlation_id,
             )
             self.emit_session(
                 "runtime.execution.memory_saved",
@@ -1126,6 +1229,9 @@ class GraphExecutor:
             retry_count=session.retry_count,
             replan_count=session.replan_count,
             attempt_number=attempt_number,
+            executionMode="NATIVE_GRAPH",
+            graphOrigin="NATIVE_TASK_GRAPH",
+            projectionSource="NATIVE_EXECUTION",
             **extra,
         )
 
@@ -1161,12 +1267,18 @@ class GraphExecutor:
             retry_count=session.retry_count,
             replan_count=session.replan_count,
             attempt_number=attempt_number,
+            executionMode="NATIVE_GRAPH",
+            graphOrigin="NATIVE_TASK_GRAPH",
+            projectionSource="NATIVE_EXECUTION",
             **extra,
         )
 
     def emit(self, event_type, aggregate_id, correlation_id, **payload):
         if self.event_bus is None:
             return
+        payload.setdefault("executionMode", "NATIVE_GRAPH")
+        payload.setdefault("graphOrigin", "NATIVE_TASK_GRAPH")
+        payload.setdefault("projectionSource", "NATIVE_EXECUTION")
         self.event_bus.publish(
             BaseEvent(
                 event_type=event_type,

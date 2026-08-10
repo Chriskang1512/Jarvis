@@ -27,14 +27,14 @@ class HybridPlanner:
             PlannerStatus.PLANNED,
             PlannerStatus.NEEDS_USER_INPUT,
         }:
-            return rule_result
+            return attach_memory_trace(rule_result, request)
         if self.ai_planner is None:
-            return rule_result
+            return attach_memory_trace(rule_result, request)
         ai_result = self.ai_planner.plan(request)
         if ai_result.status == PlannerStatus.PLANNED:
-            return ai_result
+            return attach_memory_trace(ai_result, request)
         if ai_result.status != PlannerStatus.INVALID or ai_result.graph is None:
-            return ai_result
+            return attach_memory_trace(ai_result, request)
         graph = ai_result.graph
         mappings = ai_result.success_criteria_mappings
         last_report = None
@@ -47,7 +47,10 @@ class HybridPlanner:
                 max_nodes=request.planning_policy.max_nodes,
             )
             if last_report.is_valid:
-                return repaired_result(ai_result, graph, attempt - 1, last_report)
+                return attach_memory_trace(
+                    repaired_result(ai_result, graph, attempt - 1, last_report),
+                    request,
+                )
             try:
                 repaired = self.ai_planner.repair(
                     request, graph, last_report, attempt
@@ -68,7 +71,10 @@ class HybridPlanner:
                 max_nodes=request.planning_policy.max_nodes,
             )
             if report.is_valid:
-                return repaired_result(ai_result, graph, attempt, report, mappings)
+                return attach_memory_trace(
+                    repaired_result(ai_result, graph, attempt, report, mappings),
+                    request,
+                )
             last_report = report
         diagnostics = replace(
             ai_result.diagnostics,
@@ -77,12 +83,12 @@ class HybridPlanner:
                 issue.code for issue in (last_report.errors if last_report else ())
             ),
         )
-        return replace(
+        return attach_memory_trace(replace(
             ai_result,
             status=PlannerStatus.FAILED,
             graph=None,
             diagnostics=diagnostics,
-        )
+        ), request)
 
     def replan(self, request):
         """Plan the remaining goal against the newest capability snapshot."""
@@ -121,3 +127,24 @@ def repaired_result(base, graph, repair_count, report, mappings=None):
         if mappings is not None
         else base.success_criteria_mappings,
     )
+
+
+def attach_memory_trace(result, request):
+    trace = request.memory_trace
+    if trace is None:
+        return result
+    selected_capabilities = {
+        node.capability_id
+        for node in getattr(result.graph, "nodes", ())
+        if getattr(node, "capability_id", "")
+    }
+    used = tuple(
+        hint.hint_id
+        for hint in request.memory_hints
+        if set(hint.recommended_steps).intersection(selected_capabilities)
+    )
+    try:
+        trace = replace(trace, planner_used_hints=used)
+    except TypeError:
+        pass
+    return replace(result, memory_trace=trace)

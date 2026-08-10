@@ -629,6 +629,15 @@ def extract_participants(text):
     if people:
         return people
 
+    meeting_target = re.search(
+        r"(?<![가-힣A-Za-z0-9])([가-힣A-Za-z]{1,20})\s*(?:와|과|랑|하고)?\s*만나",
+        text,
+    )
+    if meeting_target:
+        candidate = meeting_target.group(1).strip()
+        if candidate not in {"에", "에서", "일정", "약속", "회의", "미팅"} and is_person_like_participant(candidate):
+            return [candidate]
+
     if "와" in text or "랑" in text:
         prefix = re.split(r"(?:만나|약속|일정|예약)", text, maxsplit=1)[0]
         return split_people(prefix)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from time import perf_counter
 
 from jarvis.capability_planning.execution_snapshot import (
     ExecutionPlanSnapshot,
@@ -40,6 +41,7 @@ class NativePlanningCoordinator:
         user_preferences=None,
         native_execution_enabled=False,
         graph_executor=None,
+        memory_assistant=None,
     ):
         self.capability_snapshot = capability_snapshot
         self.planner = planner
@@ -47,6 +49,7 @@ class NativePlanningCoordinator:
         self.user_preferences = dict(user_preferences or {})
         self.native_execution_enabled = bool(native_execution_enabled)
         self.graph_executor = graph_executor
+        self.memory_assistant = memory_assistant
         self.execution_snapshot_factory = ExecutionPlanSnapshotFactory(
             getattr(planner, "validator", None)
             or CapabilityPlanValidator()
@@ -61,6 +64,7 @@ class NativePlanningCoordinator:
         session_id="default",
         turn_id="",
     ):
+        runtime_started = perf_counter()
         parsed = self.goal_parser.parse(
             text,
             user_id=user_id,
@@ -69,6 +73,7 @@ class NativePlanningCoordinator:
             turn_id=turn_id,
             user_preferences=self.user_preferences,
         )
+        goal_routing_ms = (perf_counter() - runtime_started) * 1000
         native_reasons = {
             "conditional_branch",
             "multiple_capabilities",
@@ -95,13 +100,35 @@ class NativePlanningCoordinator:
             routing_reasons=list(parsed.routing_reasons),
             native_execution_enabled=self.native_execution_enabled,
         )
+        memory_hints = ()
+        memory_trace = None
+        if self.memory_assistant is not None:
+            assistance = self.memory_assistant.prepare(
+                parsed.goal,
+                self.capability_snapshot,
+                session_id=session_id,
+                user_id=user_id,
+            )
+            memory_hints = assistance.hints
+            memory_trace = assistance.trace
         request = PlannerRequest(
             goal=parsed.goal,
             semantic_context=parsed.goal.context,
             capability_snapshot=self.capability_snapshot,
             correlation_id=conversation_id,
+            memory_hints=memory_hints,
+            memory_trace=memory_trace,
         )
         result = self.planner.plan(request)
+        if self.memory_assistant is not None and memory_trace is not None:
+            self.memory_assistant.emit(
+                "runtime.planning.memory_hints_used",
+                assistance.query,
+                usedHintCount=len(
+                    result.memory_trace.planner_used_hints
+                    if result.memory_trace else ()
+                ),
+            )
         if (
             result.status == PlannerStatus.UNSUPPORTED
             and set(parsed.routing_reasons) == {"external_state_change"}
@@ -120,6 +147,7 @@ class NativePlanningCoordinator:
         validation_report = None
         execution_result = None
         if result.status == PlannerStatus.PLANNED:
+            validation_started = perf_counter()
             validation_report = self.execution_snapshot_factory.validator.validate(
                 graph,
                 self.capability_snapshot,
@@ -127,6 +155,9 @@ class NativePlanningCoordinator:
                 mappings=result.success_criteria_mappings,
                 max_nodes=request.planning_policy.max_nodes,
             )
+            graph_validation_ms = (
+                perf_counter() - validation_started
+            ) * 1000
             execution_plan_snapshot = (
                 self.execution_snapshot_factory.create(
                     result,
@@ -156,6 +187,21 @@ class NativePlanningCoordinator:
                     success_criteria_mappings=(
                         result.success_criteria_mappings
                     ),
+                    planner_duration_ms=(
+                        result.diagnostics.planner_duration_ms
+                        if result.diagnostics else 0
+                    ),
+                    observed_timings_ms={
+                        "goalRoutingMs": goal_routing_ms,
+                        "graphValidationMs": graph_validation_ms,
+                        "memorySearchMs": (
+                            result.memory_trace.search_latency_ms
+                            if result.memory_trace else None
+                        ),
+                        "runtimePrefixMs": (
+                            perf_counter() - runtime_started
+                        ) * 1000,
+                    },
                 )
                 from jarvis.graph_execution import ReplanController
 
@@ -213,7 +259,29 @@ class NativePlanningCoordinator:
                         success_criteria_mappings=(
                             result.success_criteria_mappings
                         ),
+                        planner_duration_ms=(
+                            result.diagnostics.planner_duration_ms
+                            if result.diagnostics else 0
+                        ),
+                        observed_timings_ms={
+                            "goalRoutingMs": goal_routing_ms,
+                            "graphValidationMs": graph_validation_ms,
+                            "memorySearchMs": (
+                                result.memory_trace.search_latency_ms
+                                if result.memory_trace else None
+                            ),
+                            "runtimePrefixMs": (
+                                perf_counter() - runtime_started
+                            ) * 1000,
+                        },
                     )
+        if self.memory_assistant is not None and memory_trace is not None:
+            outcome = getattr(getattr(execution_result, "summary", None), "outcome", None)
+            succeeded = None if outcome is None else getattr(outcome, "value", str(outcome)) == "Succeeded"
+            self.memory_assistant.record_used_hints(
+                result, memory_hints, succeeded=succeeded,
+                correlation_id=conversation_id,
+            )
         trace_event(
             "runtime.native_planner.completed",
             request_route="goal_oriented",
@@ -251,6 +319,18 @@ class NativePlanningCoordinator:
             missing_inputs=[
                 item.field for item in result.missing_inputs
             ],
+            memory_candidates=(
+                len(result.memory_trace.candidate_ids)
+                if result.memory_trace else 0
+            ),
+            memory_hints_selected=(
+                len(result.memory_trace.selected_hint_ids)
+                if result.memory_trace else 0
+            ),
+            memory_hints_used=(
+                len(result.memory_trace.planner_used_hints)
+                if result.memory_trace else 0
+            ),
         )
         return NativePlanningOutcome(
             "goal_oriented",

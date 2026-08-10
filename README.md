@@ -1,5 +1,69 @@
 # Jarvis
 
+## v1.5.0 — Living Runtime Platform
+
+Jarvis now turns verified execution experience into a safe, observable
+platform through Execution Memory, Artifact management, Dashboard Projection,
+Runtime Analytics, Planner Memory Search, and Memory Lifecycle. The complete
+Release Candidate passed 1,241 Jarvis regression tests with zero blocking
+issues. See [the v1.5.0 release notes](docs/releases/v1.5.0.md) and
+[RC evidence](docs/releases/v1.5-release-candidate-gate.md).
+
+## v1.5 Sprint 4 - Runtime Analytics
+
+Immutable `ExecutionSummary` records now feed an independent, fail-open
+Analytics read path:
+
+```text
+ExecutionSummary
+-> RuntimeAnalyticsAggregator
+-> Daily / Weekly / Monthly Metrics Snapshots
+-> Analytics REST API
+-> Operator Dashboard
+```
+
+The Analytics view reports Goal success and reliability, phase timing,
+Provider and Ability health, classified failures, retries, permissions,
+Memory and Artifact volume, performance-budget warnings, trends, and the
+current bottleneck. Aggregation is incremental and idempotent. Analytics
+storage or projection failures are observable but never change Runtime
+execution results.
+
+Both Native GraphExecutor completion and the Direct Execution fast path now
+produce the same Analytics input and Dashboard Session/Node projection. This
+keeps simple commands fast while preventing successful Direct work from being
+invisible to System Health, Timeline, Provider, and Ability metrics.
+
+Native Graph, Direct Execution, legacy RuntimeTask, and future Plugin
+executions converge on the same immutable `ExecutionSummary` and Projection
+Event contract while preserving their execution source. Dashboard and
+Analytics consume that common observability boundary rather than
+executor-specific objects. Missing observations remain `Not observed`; they
+must never be converted into a perfect Runtime Score. See
+`docs/adr/0043-unified-execution-observability-contract.md`.
+
+The Home and Analytics views expose a weighted Runtime Score (Success 40%,
+Latency 20%, Retry 15%, Verification 15%, Provider 10%) and evidence-backed
+seven-day trend signals for Provider latency and Memory volume. These signals
+describe measured direction; they are not AI predictions.
+
+Runtime Score also maps to an operator-friendly Runtime Grade. A generated
+Jarvis Daily Report summarizes Goals, successes, Reliability, Runtime Score,
+Grade, Top Ability, Top Provider, retries, and the current bottleneck from the
+same Daily Snapshot.
+
+Weekly and Monthly Reviews provide period totals, success rate, Grade,
+Top Ability/Provider, bottleneck, average Provider latency, and accumulated
+Memory/Artifact volume. Weekly review includes the strongest phase improvement
+over the prior week; Monthly review identifies its Best and Worst Daily
+Snapshots.
+
+Runtime Achievements turn cumulative operating history into stable milestones:
+100 successful Goals, seven consecutive active days without failure, 99%
+aggregate Reliability, 1,000 Ability executions, and the first zero-Retry day.
+Locked badges expose progress, while unlocked badges retain their first
+qualifying Daily Snapshot date.
+
 ## v1.5 Sprint 3 — Dashboard Runtime
 
 Runtime execution is projected into an independent, read-only CQRS model:
@@ -2900,3 +2964,28 @@ python scripts\sprint5_voice_replan_smoke.py --auto
 이 실측은 가상 연락처 2개와 가상 Calendar Provider를 사용하지만,
 Goal Parser, Native Planner, Snapshot, Voice Follow-up, Partial Replan,
 Permission Gate, GraphExecutor는 실제 Runtime 구현을 사용한다.
+### Memory-assisted planning (v1.5 Sprint 5)
+
+Planner memory follows a strict advisory pipeline:
+
+`Goal → Memory Search → Hard Filter → Ranking → PlannerHint → Revalidation → Planner`
+
+Only the top three verified hints may enter planning context. Past graphs,
+permissions, contacts, event IDs, artifacts, providers, and external state are
+never trusted without current revalidation. If Memory or semantic search is
+unavailable, Jarvis falls back to normal capability-aware planning.
+### Jarvis v1.5 Memory Lifecycle
+
+Execution memories now retain an immutable audit record plus separate,
+deterministic lifecycle metadata. Normal Planner search consumes only active or
+promoted memories; archived, expired, and deleted records remain outside its
+candidate set. Promotion improves ranking only and never bypasses current-state
+revalidation or permission checks. Memory Health is available through
+`/api/memory/lifecycle/health` and `/api/memory/lifecycle/activity`.
+### v1.5 Release Candidate Gate
+
+Run `python scripts/v1_5_rc_gate.py` to validate the frozen v1.5 platform from
+Cold Start through verified execution, Artifact capture, Dashboard Projection,
+Analytics, Execution Memory, subsequent Memory Hint reuse, and Lifecycle. The
+gate also covers transient retry, Permission stop, and promoted stale-memory
+rejection while recording a correlation-scoped timing baseline.

@@ -19,20 +19,31 @@ from .models import (
 )
 from .redaction import MemoryRedactor
 from .search import MemoryIndexer, MemorySearch
+from .lifecycle import MemoryLifecycleService
 
 
 class ExecutionMemoryService:
-    def __init__(self, repository, *, redactor=None, semantic_provider=None):
+    def __init__(self, repository, *, redactor=None, semantic_provider=None, event_bus=None, lifecycle=None):
         self.repository = repository
         self.redactor = redactor or MemoryRedactor()
         self.indexer = MemoryIndexer(repository)
         self.search = MemorySearch(repository, semantic_provider)
+        self.lifecycle = lifecycle or MemoryLifecycleService(repository, event_bus=event_bus)
 
-    def remember(self, summary, *, graph, session, goal=None):
+    def remember(self, summary, *, graph, session, goal=None, correlation_id=""):
         record = self.to_record(
             summary, graph=graph, session=session, goal=goal
         )
-        return self.indexer.index(record)
+        stored, created = self.indexer.index(record)
+        try:
+            if created:
+                self.lifecycle.ensure_created(stored, correlation_id=correlation_id)
+            # Execution completion is an explicit, bounded lifecycle trigger.
+            self.lifecycle.evaluate(correlation_id=correlation_id)
+        except Exception:
+            # Lifecycle is an operating projection; the immutable record stays valid.
+            pass
+        return stored, created
 
     def to_record(self, summary, *, graph, session, goal=None):
         execution_id = session.session_id

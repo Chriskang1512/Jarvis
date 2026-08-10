@@ -415,15 +415,14 @@ def format_trace_event(event, payload):
 
     if event == "calendar.query":
         participants = payload.get("participants") or []
-        participant_text = ",".join(str(participant) for participant in participants) or "-"
         return (
             "[Calendar] query "
             f"action={payload.get('action')} "
             f"date={payload.get('date')} "
             f"time={payload.get('time')} "
-            f"title={payload.get('title') or '-'} "
-            f"participants=[{participant_text}] "
-            f"location={payload.get('location') or '-'}"
+            f"title_present={yes_no(bool(payload.get('title')))} "
+            f"participant_count={len(participants)} "
+            f"location_present={yes_no(bool(payload.get('location')))}"
         )
 
     if event == "calendar.provider":

@@ -224,6 +224,31 @@ class TestCapabilityAwarePlanner(unittest.TestCase):
             PermissionRequirement.CONFIRM_REQUIRED,
             create.permission_requirement,
         )
+        self.assertEqual(
+            ("contacts.search", "calendar.create_event"),
+            tuple(node.capability_id for node in result.graph.nodes),
+        )
+        self.assertIn("participants", create.inputs)
+        self.assertFalse(create.inputs["send_invitations"].value)
+
+    def test_08b_calendar_invitation_requires_explicit_language(self):
+        result = planned(
+            goal(
+                "내일 오후 3시에 아야를 초대해서 일정 등록해줘",
+                "calendar",
+                time_value="15:00:00",
+            )
+        )
+
+        self.assertEqual(
+            ("contacts.search", "calendar.create_event"),
+            tuple(node.capability_id for node in result.graph.nodes),
+        )
+        self.assertIn("participants", result.graph.nodes[-1].inputs)
+        self.assertIn("send_invitations", result.graph.nodes[-1].inputs)
+        self.assertTrue(
+            result.graph.nodes[-1].inputs["send_invitations"].value
+        )
 
     def test_09_conditional_reminder_graph(self):
         result = planned(

@@ -1,12 +1,14 @@
 import json
 import unittest
 from dataclasses import FrozenInstanceError
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import urlopen
 
 from jarvis.dashboard import (
     DashboardBackend,
     DashboardProjectionEngine,
+    LegacyTaskProjectionAdapter,
     InMemoryDashboardProjectionRepository,
     ObservabilityHub,
     ProjectionHealthStatus,
@@ -27,12 +29,62 @@ class Event:
 
 
 class TestDashboardRuntimeProjection(unittest.TestCase):
+    def test_memory_assist_projects_without_runtime_session(self):
+        repository = InMemoryDashboardProjectionRepository()
+        engine = DashboardProjectionEngine(repository)
+
+        _, session = engine.apply(
+            "runtime.planning.memory_search_completed",
+            {
+                "queryId": "query-1",
+                "goalId": "goal-1",
+                "candidateCount": 8,
+                "selectedHintCount": 2,
+                "revalidationPassed": 3,
+                "searchLatencyMs": 12,
+            },
+        )
+
+        self.assertIsNone(session)
+        self.assertEqual("Complete", engine.memory_assist["status"])
+        self.assertEqual(8, engine.statistics()["memoryAssist"]["candidates"])
+
     def test_runtime_state_contract_is_shared_and_complete(self):
         expected = {
             "IDLE", "LISTENING", "THINKING", "PLANNING", "EXECUTING",
             "WAITING_PERMISSION", "VERIFYING", "SPEAKING", "COMPLETED", "FAILED",
         }
         self.assertEqual(expected, {item.name for item in RuntimeState})
+
+    def test_direct_task_events_project_as_session_and_nodes(self):
+        repository = InMemoryDashboardProjectionRepository()
+        engine = DashboardProjectionEngine(repository)
+        handler = SafeDashboardProjectionHandler(engine)
+        common = {"session_id": "direct-1", "task_id": "direct-1", "goal": "calendar"}
+        handler.handle_event(Event("TaskStarted", {**common, "new_state": "RUNNING"}))
+        handler.handle_event(Event("TaskStateChanged", {
+            **common, "new_state": "RUNNING", "transition_reason": "step_started",
+            "step_id": "1", "current_step": 1,
+        }))
+        session = handler.handle_event(Event("TaskCompleted", {
+            **common, "new_state": "SUCCESS", "duration_ms": 1280,
+            "completed_steps": [1], "failed_steps": [], "retry_count": 0,
+            "step_records": [{
+                "step_index": 1, "tool_name": "calendar", "action": "list",
+                "status": "SUCCESS", "attempts": 1, "duration_ms": 1180,
+                "provider": "google", "failure_reason": "",
+            }],
+        }))
+        self.assertEqual("Completed", session.status)
+        self.assertEqual("calendar", session.nodes["step-1"].ability)
+        self.assertEqual("google", session.nodes["step-1"].provider)
+        self.assertEqual("Skipped", session.verification_status)
+        self.assertEqual("DIRECT", session.execution_mode)
+        self.assertEqual("NONE", session.graph_origin)
+        self.assertEqual("LEGACY_TASK_ADAPTER", session.projection_source)
+        self.assertTrue(
+            all(item.event_type.startswith("runtime.execution.") for item in session.timeline)
+        )
 
     def test_event_sequence_builds_session_node_timeline_and_statuses(self):
         repository = InMemoryDashboardProjectionRepository()
@@ -77,6 +129,34 @@ class TestDashboardRuntimeProjection(unittest.TestCase):
         )
         self.assertEqual("Failed", repository.get_session("failed").status)
 
+    def test_legacy_confirmation_and_cancellation_stop_elapsed_timer(self):
+        repository = InMemoryDashboardProjectionRepository()
+        engine = DashboardProjectionEngine(repository)
+        adapter = LegacyTaskProjectionAdapter()
+        for event_type, payload in adapter.adapt(
+            "TaskStarted",
+            {"session_id": "legacy-cancel", "goal": "일정 등록"},
+        ):
+            engine.apply(event_type, payload, occurred_at="2026-08-05T22:59:40+09:00")
+        for event_type, payload in adapter.adapt(
+            "TaskConfirmationRequired",
+            {"session_id": "legacy-cancel"},
+        ):
+            engine.apply(event_type, payload, occurred_at="2026-08-05T22:59:41+09:00")
+        waiting = repository.get_session("legacy-cancel")
+        self.assertTrue(waiting.waiting_permission)
+        self.assertEqual(RuntimeState.WAITING_PERMISSION, waiting.current_runtime_state)
+
+        for event_type, payload in adapter.adapt(
+            "TaskCancelled",
+            {"session_id": "legacy-cancel"},
+        ):
+            engine.apply(event_type, payload, occurred_at="2026-08-05T22:59:52+09:00")
+        cancelled = repository.get_session("legacy-cancel")
+        self.assertEqual("Cancelled", cancelled.status)
+        self.assertFalse(cancelled.waiting_permission)
+        self.assertEqual(12.0, cancelled.elapsed_seconds)
+
     def test_global_runtime_state_updates_without_session(self):
         engine = DashboardProjectionEngine(InMemoryDashboardProjectionRepository())
         event, session = engine.apply("voice.stt.listening", {})
@@ -99,6 +179,43 @@ class TestDashboardRuntimeProjection(unittest.TestCase):
         self.assertIsNone(repository.get_session("s1"))
         self.assertEqual(2, engine.rebuild())
         self.assertEqual("s1", repository.get_session("s1").session_id)
+        self.assertEqual(ProjectionHealthStatus.HEALTHY, engine.health.status)
+
+    def test_mixed_naive_and_aware_timestamps_snapshot_without_failure(self):
+        repository = InMemoryDashboardProjectionRepository()
+        engine = DashboardProjectionEngine(repository, snapshot_interval=100)
+        engine.apply(
+            "runtime.execution.session_created",
+            {"session_id": "mixed-time"},
+            occurred_at=datetime.now(timezone.utc).isoformat(),
+        )
+        engine.apply(
+            "runtime.execution.node_started",
+            {"session_id": "mixed-time", "node_id": "calendar"},
+            occurred_at="2026-08-05T22:54:59",
+        )
+        engine.apply(
+            "runtime.execution.session_completed",
+            {"session_id": "mixed-time", "execution_summary": {"outcome": "Succeeded"}},
+            occurred_at="2026-08-05T22:55:00",
+        )
+
+        self.assertEqual("Completed", repository.get_session("mixed-time").status)
+        self.assertEqual(ProjectionHealthStatus.HEALTHY, engine.health.status)
+        self.assertIsNotNone(repository.latest_snapshot())
+
+    def test_projection_rebuilds_lagging_event_on_startup(self):
+        repository = InMemoryDashboardProjectionRepository()
+        repository.append_event({
+            "eventSequence": 1,
+            "eventType": "runtime.execution.session_created",
+            "occurredAt": "2026-08-05T22:54:59",
+            "payload": {"session_id": "recovered"},
+        })
+
+        engine = DashboardProjectionEngine(repository)
+
+        self.assertEqual("recovered", repository.get_session("recovered").session_id)
         self.assertEqual(ProjectionHealthStatus.HEALTHY, engine.health.status)
 
     def test_projection_failure_isolated_from_runtime(self):
@@ -202,6 +319,8 @@ class TestDashboardRuntimeProjection(unittest.TestCase):
         ):
             self.assertIn(f'id="{element_id}"', html)
         self.assertIn("function renderOperatorHome()", script)
+        self.assertIn("function liveElapsedSeconds(session)", script)
+        self.assertIn("interaction_started_at", script)
         self.assertIn("state.projectionSessions", script)
         self.assertIn('msg.kind==="dashboard.projection"', script)
         self.assertIn(".ops-command", stylesheet)

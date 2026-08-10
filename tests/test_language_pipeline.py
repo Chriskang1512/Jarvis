@@ -12,7 +12,9 @@ from jarvis.runtime import (
     TurnOwner,
 )
 from jarvis.runtime.language import detect_language
-from jarvis.voice.pipeline import VoicePipeline
+from jarvis.voice.pipeline import (
+    VoicePipeline, empty_response_fallback, native_execution_failure_response,
+)
 from voice_main import (
     get_stt_openai_language,
     is_native_execution_enabled,
@@ -544,6 +546,27 @@ class TestLanguagePipeline(unittest.TestCase):
 
         self.assertEqual(response, "2026-07-28T20:43:43")
         self.assertEqual(chat.requests, [])
+
+    def test_empty_tts_response_is_recovered_before_provider_call(self):
+        tts = RecordingTTS()
+        pipeline = VoicePipeline(None, None, None, tts)
+        pipeline.language_context = LanguageContext(response_language="ko")
+
+        self.assertTrue(pipeline.speak_reply(""))
+        self.assertEqual(empty_response_fallback("ko"), tts.calls[0][1])
+
+    def test_tts_provider_failure_does_not_terminate_runtime(self):
+        class FailingTTS(RecordingTTS):
+            def speak(self, text):
+                raise RuntimeError("provider unavailable")
+
+        pipeline = VoicePipeline(None, None, None, FailingTTS())
+        self.assertFalse(pipeline.speak_reply("hello"))
+
+    def test_native_permission_failure_has_non_empty_localized_response(self):
+        response = native_execution_failure_response("PERMISSION_DENIED", "ko")
+        self.assertTrue(response.strip())
+        self.assertIn("Google", response)
 
 
 if __name__ == "__main__":

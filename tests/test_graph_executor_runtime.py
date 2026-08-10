@@ -1,7 +1,9 @@
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 
 from jarvis.abilities import AbilityRegistry
+from jarvis.abilities.result import AbilityResult
 from jarvis.abilities.native.weather.ability import WeatherAbility
 from jarvis.abilities.native.weather.provider import MockWeatherProvider
 from jarvis.capability_planning import ExecutionPlanSnapshot
@@ -84,6 +86,33 @@ def node_output(node_id, key, expected_type="Any"):
 
 
 class TestGraphExecutorRuntime(unittest.TestCase):
+    def test_adapter_preserves_provider_error_code_for_runtime_response(self):
+        class FailingContactsAbility:
+            id = "contacts"
+
+            def execute(self, _payload):
+                return AbilityResult(
+                    success=False,
+                    data=SimpleNamespace(error_code="PERMISSION_DENIED"),
+                    error="Google Contacts permission is unavailable.",
+                )
+
+        class Registry:
+            def get(self, ability_id):
+                return FailingContactsAbility() if ability_id == "contacts" else None
+
+        registry = Registry()
+        node = SimpleNamespace(
+            capability_id="contacts.search",
+            operation="search",
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "PERMISSION_DENIED"):
+            CapabilityExecutionAdapter(registry).execute(
+                node,
+                {"query": "아야"},
+            )
+
     def test_existing_weather_ability_provider_is_called(self):
         class CountingWeatherProvider(MockWeatherProvider):
             def __init__(self):
@@ -434,6 +463,13 @@ class TestGraphExecutorRuntime(unittest.TestCase):
                 for event in collector.events
             )
         )
+        self.assertTrue(all(
+            event.payload["executionMode"] == "NATIVE_GRAPH"
+            and event.payload["graphOrigin"] == "NATIVE_TASK_GRAPH"
+            and event.payload["projectionSource"] == "NATIVE_EXECUTION"
+            for event in collector.events
+        ))
+        self.assertEqual("NATIVE_GRAPH", result.summary.execution_mode)
         checkpoint = executor.checkpoint_store.checkpoints[result.session.session_id]
         self.assertEqual(snapshot.snapshot_id, checkpoint["snapshotId"])
         self.assertEqual(

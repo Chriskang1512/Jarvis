@@ -34,6 +34,9 @@ class DashboardBackend:
         artifact_repository=None,
         projection_repository=None,
         projection_engine=None,
+        analytics_repository=None,
+        analytics_aggregator=None,
+        execution_memory_service=None,
         host="127.0.0.1",
         port=8765,
     ):
@@ -48,6 +51,9 @@ class DashboardBackend:
         self.artifact_repository = artifact_repository
         self.projection_repository = projection_repository
         self.projection_engine = projection_engine
+        self.analytics_repository = analytics_repository
+        self.analytics_aggregator = analytics_aggregator
+        self.execution_memory_service = execution_memory_service
         self.host = host
         self.port = int(port)
         self.server = None
@@ -162,6 +168,33 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/runtime/statistics":
             engine = self.dashboard.projection_engine
             return self._json(engine.statistics() if engine else {})
+        if parsed.path == "/api/runtime/memory-assist":
+            engine = self.dashboard.projection_engine
+            return self._json(
+                dict(getattr(engine, "memory_assist", {})) if engine else {}
+            )
+        if parsed.path == "/api/memory/lifecycle/health":
+            service = self.dashboard.execution_memory_service
+            return self._json(service.lifecycle.health() if service else {})
+        if parsed.path == "/api/memory/lifecycle/activity":
+            service = self.dashboard.execution_memory_service
+            if service is None:
+                return self._json([])
+            return self._json([
+                {
+                    "recordId": item.record_id,
+                    "state": item.lifecycle_state.value,
+                    "scope": item.scope.value,
+                    "confidence": item.confidence_score,
+                    "usedCount": item.used_count,
+                    "revalidationPassed": item.revalidation_passed,
+                    "revalidationFailed": item.revalidation_failed,
+                    "lastUsedAt": item.last_used_at.isoformat() if item.last_used_at else None,
+                    "expiresAt": item.expires_at.isoformat() if item.expires_at else None,
+                    "stateChangedAt": item.state_changed_at.isoformat(),
+                }
+                for item in service.lifecycle.activity()
+            ])
         if parsed.path == "/api/runtime/projection-health":
             health = getattr(self.dashboard.projection_engine, "health", None)
             if health is None:
@@ -169,6 +202,64 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             payload = asdict(health)
             payload["status"] = health.status.value
             return self._json(payload)
+        if parsed.path == "/api/analytics/overview":
+            from jarvis.runtime_analytics import metrics_to_dict
+            aggregator = self.dashboard.analytics_aggregator
+            return self._json(
+                metrics_to_dict(aggregator.current()) if aggregator else {}
+            )
+        if parsed.path == "/api/analytics/trends":
+            from jarvis.runtime_analytics import metrics_to_dict
+            params = parse_qs(parsed.query)
+            days = min(90, max(1, int(params.get("days", ["7"])[0])))
+            aggregator = self.dashboard.analytics_aggregator
+            return self._json(
+                [metrics_to_dict(item) for item in aggregator.trends(days)]
+                if aggregator else []
+            )
+        if parsed.path == "/api/analytics/health":
+            aggregator = self.dashboard.analytics_aggregator
+            return self._json(
+                asdict(aggregator.health) if aggregator else {}
+            )
+        if parsed.path == "/api/analytics/signals":
+            params = parse_qs(parsed.query)
+            days = min(90, max(2, int(params.get("days", ["7"])[0])))
+            aggregator = self.dashboard.analytics_aggregator
+            return self._json(aggregator.trend_signals(days) if aggregator else [])
+        if parsed.path == "/api/analytics/report":
+            from jarvis.runtime_analytics import report_to_dict
+            params = parse_qs(parsed.query)
+            day = params.get("date", [None])[0]
+            aggregator = self.dashboard.analytics_aggregator
+            return self._json(report_to_dict(aggregator.daily_report(day)) if aggregator else {})
+        if parsed.path == "/api/analytics/review":
+            from jarvis.runtime_analytics import review_to_dict
+            params = parse_qs(parsed.query)
+            period = params.get("period", ["weekly"])[0]
+            key = params.get("key", [None])[0]
+            aggregator = self.dashboard.analytics_aggregator
+            try:
+                payload = review_to_dict(aggregator.periodic_review(period, key)) if aggregator else {}
+            except ValueError as error:
+                return self._json({"error": str(error)}, 400)
+            return self._json(payload)
+        if parsed.path == "/api/analytics/achievements":
+            from jarvis.runtime_analytics import achievement_to_dict
+            aggregator = self.dashboard.analytics_aggregator
+            return self._json(
+                [achievement_to_dict(item) for item in aggregator.achievements()]
+                if aggregator else []
+            )
+        if parsed.path in {
+            "/api/analytics/providers", "/api/analytics/abilities",
+            "/api/analytics/failures",
+        }:
+            from jarvis.runtime_analytics import metrics_to_dict
+            aggregator = self.dashboard.analytics_aggregator
+            payload = metrics_to_dict(aggregator.current()) if aggregator else {}
+            key = parsed.path.rsplit("/", 1)[-1]
+            return self._json(payload.get(key, [] if key != "failures" else {}))
         if parsed.path.startswith("/api/runtime/sessions/"):
             suffix = parsed.path[len("/api/runtime/sessions/"):]
             timeline = suffix.endswith("/timeline")
@@ -280,6 +371,22 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return self._json(self.dashboard.save_config(self._body_json()))
         except (ValueError, json.JSONDecodeError) as error:
             return self._json({"error": str(error)}, 400)
+
+    def do_POST(self):
+        if urlparse(self.path).path != "/api/memory/lifecycle/evaluate":
+            return self._json({"error": "Not found"}, 404)
+        service = self.dashboard.execution_memory_service
+        if service is None:
+            return self._json({"error": "Execution Memory unavailable"}, 503)
+        try:
+            changed = service.lifecycle.evaluate()
+            return self._json({
+                "evaluated": True,
+                "changed": len(changed),
+                "health": service.lifecycle.health(),
+            })
+        except Exception as error:
+            return self._json({"error": type(error).__name__}, 500)
 
     def do_DELETE(self):
         path = urlparse(self.path).path

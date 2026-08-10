@@ -219,7 +219,7 @@ def parse_temporal(text, context):
     elif "오늘" in text:
         target, expression = base.isoformat(), "오늘"
     time_value = ""
-    match = re.search(r"(오전|오후)?\s*(\d{1,2})시(?:\s*(\d{1,2})분)?", text)
+    match = re.search(r"(오전|오후)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?", text)
     if match:
         hour = int(match.group(2))
         if match.group(1) == "오후" and hour < 12:
@@ -227,6 +227,33 @@ def parse_temporal(text, context):
         if match.group(1) == "오전" and hour == 12:
             hour = 0
         time_value = f"{hour:02d}:{int(match.group(3) or 0):02d}:00"
+    else:
+        spoken_hours = {
+            "한": 1,
+            "두": 2,
+            "세": 3,
+            "네": 4,
+            "다섯": 5,
+            "여섯": 6,
+            "일곱": 7,
+            "여덟": 8,
+            "아홉": 9,
+            "열": 10,
+            "열한": 11,
+            "열두": 12,
+        }
+        spoken = re.search(
+            r"(오전|오후)?\s*"
+            r"(열두|열한|다섯|여섯|일곱|여덟|아홉|한|두|세|네|열)\s*시",
+            text,
+        )
+        if spoken:
+            hour = spoken_hours[spoken.group(2)]
+            if spoken.group(1) == "오후" and hour < 12:
+                hour += 12
+            if spoken.group(1) == "오전" and hour == 12:
+                hour = 0
+            time_value = f"{hour:02d}:00:00"
     duration = ""
     duration_match = re.search(r"(\d+|한)\s*시간", text)
     if duration_match:

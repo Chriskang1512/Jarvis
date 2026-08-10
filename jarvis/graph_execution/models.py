@@ -169,6 +169,8 @@ class GraphExecutionSession:
     retry_count: int = 0
     replan_count: int = 0
     verification_failures: int = 0
+    planner_duration_ms: int = 0
+    observed_timings_ms: dict[str, float | None] = field(default_factory=dict)
     previous_session_ids: tuple[str, ...] = ()
     recovery_path: tuple[str, ...] = ()
     final_graph_id: str = ""
@@ -317,6 +319,12 @@ class GraphExecutionSession:
             verification_failures=int(
                 checkpoint.get("verificationFailures", 0)
             ),
+            planner_duration_ms=int(
+                checkpoint.get("plannerDurationMs", 0)
+            ),
+            observed_timings_ms=dict(
+                checkpoint.get("observedTimingsMs", {})
+            ),
             previous_session_ids=tuple(
                 checkpoint.get("previousSessionIds", ())
             ),
@@ -387,6 +395,8 @@ class GraphExecutionSession:
             "retryCount": self.retry_count,
             "replanCount": self.replan_count,
             "verificationFailures": self.verification_failures,
+            "plannerDurationMs": self.planner_duration_ms,
+            "observedTimingsMs": dict(self.observed_timings_ms),
             "previousSessionIds": list(self.previous_session_ids),
             "recoveryPath": list(self.recovery_path),
             "finalGraphId": self.final_graph_id,
@@ -463,6 +473,26 @@ class ExecutionSummary:
     previous_session_ids: tuple[str, ...] = ()
     recovery_path: tuple[str, ...] = ()
     goal_verification_status: VerificationStatus = VerificationStatus.SKIPPED
+    planner_duration_ms: int = 0
+    verification_duration_seconds: float = 0.0
+    memory_duration_seconds: float = 0.0
+    artifact_duration_seconds: float = 0.0
+    memory_created: int = 0
+    permission_requests: int = 0
+    provider_metrics: tuple[dict, ...] = ()
+    ability_metrics: tuple[dict, ...] = ()
+    execution_mode: str = "NATIVE_GRAPH"
+    graph_origin: str = "NATIVE_TASK_GRAPH"
+    projection_source: str = "NATIVE_EXECUTION"
+    goal_routing_ms: float | None = None
+    graph_validation_ms: float | None = None
+    memory_search_ms: float | None = None
+    provider_ms: float | None = None
+    execution_ms: float | None = None
+    memory_persist_ms: float | None = None
+    artifact_persist_ms: float | None = None
+    projection_ms: float | None = None
+    total_wall_ms: float | None = None
 
     def to_dict(self):
         return {
@@ -484,6 +514,26 @@ class ExecutionSummary:
             "previousSessionIds": list(self.previous_session_ids),
             "recoveryPath": list(self.recovery_path),
             "goalVerificationStatus": self.goal_verification_status.value,
+            "plannerDurationMs": self.planner_duration_ms,
+            "verificationDurationSeconds": self.verification_duration_seconds,
+            "memoryDurationSeconds": self.memory_duration_seconds,
+            "artifactDurationSeconds": self.artifact_duration_seconds,
+            "memoryCreated": self.memory_created,
+            "permissionRequests": self.permission_requests,
+            "providerMetrics": [dict(item) for item in self.provider_metrics],
+            "abilityMetrics": [dict(item) for item in self.ability_metrics],
+            "executionMode": self.execution_mode,
+            "graphOrigin": self.graph_origin,
+            "projectionSource": self.projection_source,
+            "goalRoutingMs": self.goal_routing_ms,
+            "graphValidationMs": self.graph_validation_ms,
+            "memorySearchMs": self.memory_search_ms,
+            "providerMs": self.provider_ms,
+            "executionMs": self.execution_ms,
+            "memoryPersistMs": self.memory_persist_ms,
+            "artifactPersistMs": self.artifact_persist_ms,
+            "projectionMs": self.projection_ms,
+            "totalWallMs": self.total_wall_ms,
         }
 
     @classmethod
@@ -522,6 +572,38 @@ class ExecutionSummary:
                     VerificationStatus.SKIPPED.value,
                 )
             ),
+            planner_duration_ms=int(value.get("plannerDurationMs", 0)),
+            verification_duration_seconds=float(
+                value.get("verificationDurationSeconds", 0.0)
+            ),
+            memory_duration_seconds=float(
+                value.get("memoryDurationSeconds", 0.0)
+            ),
+            artifact_duration_seconds=float(
+                value.get("artifactDurationSeconds", 0.0)
+            ),
+            memory_created=int(value.get("memoryCreated", 0)),
+            permission_requests=int(value.get("permissionRequests", 0)),
+            provider_metrics=tuple(
+                dict(item) for item in value.get("providerMetrics", ())
+            ),
+            ability_metrics=tuple(
+                dict(item) for item in value.get("abilityMetrics", ())
+            ),
+            execution_mode=str(value.get("executionMode", "UNKNOWN")),
+            graph_origin=str(value.get("graphOrigin", "UNKNOWN")),
+            projection_source=str(
+                value.get("projectionSource", "UNKNOWN")
+            ),
+            goal_routing_ms=optional_float(value.get("goalRoutingMs")),
+            graph_validation_ms=optional_float(value.get("graphValidationMs")),
+            memory_search_ms=optional_float(value.get("memorySearchMs")),
+            provider_ms=optional_float(value.get("providerMs")),
+            execution_ms=optional_float(value.get("executionMs")),
+            memory_persist_ms=optional_float(value.get("memoryPersistMs")),
+            artifact_persist_ms=optional_float(value.get("artifactPersistMs")),
+            projection_ms=optional_float(value.get("projectionMs")),
+            total_wall_ms=optional_float(value.get("totalWallMs")),
         )
 
     @classmethod
@@ -534,6 +616,7 @@ class ExecutionSummary:
         outcome=ExecutionOutcome.SUCCEEDED,
         goal_verification_status=VerificationStatus.SKIPPED,
         artifacts=None,
+        artifact_duration_seconds=0.0,
     ):
         if artifacts is None:
             artifacts = []
@@ -550,6 +633,32 @@ class ExecutionSummary:
                                 "artifactType": definition.artifact_type,
                             }
                         )
+        capability_by_node = {
+            node.node_id: node.capability_id for node in graph.nodes
+        }
+        provider_metrics = []
+        ability_metrics = []
+        for node_id, record in session.node_records.items():
+            capability_id = capability_by_node.get(node_id, "")
+            for attempt in record.attempt_history:
+                metric = {
+                    "nodeId": node_id,
+                    "providerName": (
+                        attempt.provider_id
+                        or capability_id.split(".", 1)[0]
+                        or "system"
+                    ),
+                    "success": attempt.execution_status == "Succeeded",
+                    "durationSeconds": attempt.duration_seconds,
+                    "errorCategory": attempt.error_category.value,
+                }
+                provider_metrics.append(metric)
+                ability_metrics.append(
+                    {
+                        **metric,
+                        "ability": capability_id or "system",
+                    }
+                )
         return cls(
             session_id=session.session_id,
             snapshot_id=session.snapshot_id,
@@ -581,7 +690,61 @@ class ExecutionSummary:
             previous_session_ids=tuple(session.previous_session_ids),
             recovery_path=tuple(session.recovery_path),
             goal_verification_status=goal_verification_status,
+            planner_duration_ms=int(session.planner_duration_ms),
+            verification_duration_seconds=timeline_duration_seconds(
+                session.timeline,
+                start_suffix="verification_started",
+                end_suffixes=("verification_passed", "verification_failed"),
+            ),
+            artifact_duration_seconds=float(artifact_duration_seconds),
+            permission_requests=sum(
+                1
+                for item in session.timeline
+                if item.event_type == "permission_required"
+            ),
+            provider_metrics=tuple(provider_metrics),
+            ability_metrics=tuple(ability_metrics),
+            execution_mode="NATIVE_GRAPH",
+            graph_origin="NATIVE_TASK_GRAPH",
+            projection_source="NATIVE_EXECUTION",
+            goal_routing_ms=optional_float(
+                session.observed_timings_ms.get("goalRoutingMs")
+            ),
+            graph_validation_ms=optional_float(
+                session.observed_timings_ms.get("graphValidationMs")
+            ),
+            memory_search_ms=optional_float(
+                session.observed_timings_ms.get("memorySearchMs")
+            ),
+            provider_ms=sum(
+                item["durationSeconds"] for item in provider_metrics
+            ) * 1000,
+            execution_ms=session.duration_seconds * 1000,
+            projection_ms=optional_float(
+                session.observed_timings_ms.get("projectionMs")
+            ),
+            total_wall_ms=optional_float(
+                session.observed_timings_ms.get("totalWallMs")
+            ),
         )
+
+
+def timeline_duration_seconds(timeline, *, start_suffix, end_suffixes):
+    """Pair node-scoped timeline events without retaining their payloads."""
+    starts = {}
+    total = 0.0
+    for item in timeline:
+        if item.event_type.endswith(start_suffix):
+            starts[item.node_id] = item.occurred_at
+        elif any(item.event_type.endswith(suffix) for suffix in end_suffixes):
+            started = starts.pop(item.node_id, None)
+            if started is not None:
+                total += max(0.0, (item.occurred_at - started).total_seconds())
+    return total
+
+
+def optional_float(value):
+    return None if value is None else float(value)
 
 
 def verification_result_to_dict(value):

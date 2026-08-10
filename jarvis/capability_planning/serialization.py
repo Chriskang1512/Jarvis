@@ -203,6 +203,7 @@ def planner_result_to_dict(result):
         }
         if result.failure
         else None,
+        "memoryTrace": memory_trace_to_dict(result.memory_trace),
         "createdAt": result.created_at.isoformat(),
     }
 
@@ -299,7 +300,58 @@ def planner_result_from_dict(value):
         )
         if failure
         else None,
+        memory_trace=memory_trace_from_dict(value.get("memoryTrace")),
         created_at=parse_datetime(value["createdAt"]),
+    )
+
+
+def memory_trace_to_dict(trace):
+    if trace is None:
+        return None
+    return {
+        "queryId": trace.query_id,
+        "candidateIds": list(trace.candidate_ids),
+        "selectedHintIds": list(trace.selected_hint_ids),
+        "rejectedCandidateIds": list(trace.rejected_candidate_ids),
+        "rankingScores": dict(trace.ranking_scores),
+        "revalidationResults": [
+            {
+                "requirement": item.requirement,
+                "passed": item.passed,
+                "reason": item.reason,
+                "deferred": item.deferred,
+            }
+            for item in trace.revalidation_results
+        ],
+        "plannerUsedHints": list(trace.planner_used_hints),
+        "searchLatencyMs": trace.search_latency_ms,
+        "failure": trace.failure,
+    }
+
+
+def memory_trace_from_dict(value):
+    if not value:
+        return None
+    from jarvis.execution_memory import PlannerMemoryTrace, RevalidationResult
+
+    return PlannerMemoryTrace(
+        str(value["queryId"]),
+        tuple(value.get("candidateIds", ())),
+        tuple(value.get("selectedHintIds", ())),
+        tuple(value.get("rejectedCandidateIds", ())),
+        dict(value.get("rankingScores", {})),
+        tuple(
+            RevalidationResult(
+                str(item["requirement"]),
+                bool(item.get("passed", False)),
+                str(item.get("reason", "")),
+                bool(item.get("deferred", False)),
+            )
+            for item in value.get("revalidationResults", ())
+        ),
+        tuple(value.get("plannerUsedHints", ())),
+        int(value.get("searchLatencyMs", 0)),
+        str(value.get("failure", "")),
     )
 
 

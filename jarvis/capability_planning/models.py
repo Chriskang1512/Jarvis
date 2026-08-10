@@ -265,6 +265,11 @@ class PlannerRequest:
     previous_validation_report: ValidationReport | None = None
     existing_graph: NativeTaskGraph | None = None
     correlation_id: str = ""
+    memory_hints: tuple[Any, ...] = ()
+    memory_trace: Any = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "memory_hints", tuple(self.memory_hints))
 
 
 @dataclass(frozen=True)
@@ -336,6 +341,7 @@ class PlannerResult:
     diagnostics: PlannerDiagnostics | None = None
     success_criteria_mappings: tuple[SuccessCriterionMapping, ...] = ()
     failure: PlannerFailure | None = None
+    memory_trace: Any = None
     created_at: datetime = field(default_factory=utc_now)
 
 

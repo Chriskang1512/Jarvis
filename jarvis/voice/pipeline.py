@@ -917,11 +917,12 @@ class VoicePipeline:
                     pending_nodes = tuple(
                         execution.pending_node_ids
                     )
+                    permission_question = native_permission_question(graph)
                     return RuntimeResult(
                         handled=True,
                         tool="native_task_graph",
                         tool_name="native_task_graph",
-                        response="실행 계획을 검증했습니다. 외부 변경을 계속하려면 사용자 확인이 필요합니다.",
+                        response=permission_question,
                         plan=graph,
                         success=False,
                         error="native_permission_required",
@@ -947,19 +948,23 @@ class VoicePipeline:
                                 }
                             },
                             "pending_node_ids": pending_nodes,
-                            "question": (
-                                "외부 변경을 계속하려면 사용자 확인이 필요합니다."
-                            ),
+                            "question": permission_question,
                         },
                     )
                 primary = next(
                     iter(execution.graph_outputs.values()), ""
                 )
+                response = str(primary or "").strip()
+                if not response:
+                    response = native_execution_failure_response(
+                        execution.error,
+                        getattr(self.language_context, "response_language", "ko"),
+                    )
                 return RuntimeResult(
                     handled=True,
                     tool="native_task_graph",
                     tool_name="native_task_graph",
-                    response=str(primary),
+                    response=response,
                     plan=graph,
                     success=not bool(execution.error),
                     error=execution.error,
@@ -1186,6 +1191,16 @@ class VoicePipeline:
             source="final_tts_guard",
         )
         tts_text = normalize_tts_text(guarded_reply)
+        if not str(tts_text or "").strip():
+            tts_text = empty_response_fallback(
+                getattr(self.language_context, "response_language", "ko")
+            )
+            trace_event(
+                "voice.tts.empty_input_recovered",
+                response_language=getattr(
+                    self.language_context, "response_language", "ko"
+                ),
+            )
         self.print_tts_input_debug(tts_text)
         streaming_enabled = getattr(self.tts_provider, "streaming_enabled", True)
         original_voice = getattr(self.tts_provider, "voice", None)
@@ -1196,10 +1211,19 @@ class VoicePipeline:
             if streaming_enabled and hasattr(self.tts_provider, "speak_stream"):
                 self.tts_provider.speak_stream(tts_text, session=self.voice_session)
                 print(len(tts_text))
-                return
+                return True
 
             self.tts_provider.speak(tts_text)
             print(len(tts_text))
+            return True
+        except Exception as error:
+            trace_event(
+                "voice.tts.failed",
+                error_type=type(error).__name__,
+                empty_input=False,
+            )
+            print(f"[TTS] failed error={type(error).__name__}")
+            return False
         finally:
             if original_voice is not None:
                 self.tts_provider.voice = original_voice
@@ -1805,6 +1829,7 @@ class VoicePipeline:
                 ),
             )
             if execution.requires_permission:
+                permission_question = native_permission_question(replanned.graph)
                 self.conversation_session.set_pending_clarification(
                     {
                         "kind": "native_graph_permission",
@@ -1820,10 +1845,10 @@ class VoicePipeline:
                             replanned.planner_result.success_criteria_mappings
                         ),
                         "binding_context": binding_context,
-                        "question": "외부 변경을 계속하려면 사용자 확인이 필요합니다.",
+                        "question": permission_question,
                     }
                 )
-                return "외부 변경을 계속하려면 사용자 확인이 필요합니다."
+                return permission_question
             if getattr(execution, "requires_replan", False):
                 updated = dict(pending)
                 updated.update(
@@ -1840,6 +1865,11 @@ class VoicePipeline:
                 self.conversation_session.set_pending_clarification(updated)
                 return "추가 선택 정보가 필요합니다."
             self.conversation_session.clear_pending_clarification()
+            if (
+                getattr(getattr(execution, "summary", None), "outcome", None)
+                and execution.summary.outcome.value == "PermissionDenied"
+            ):
+                return "사용자 요청에 따라 실행을 취소했습니다."
             if execution.error:
                 return f"Native Graph 실행 복구에 실패했습니다: {execution.error}"
             return str(
@@ -1848,10 +1878,25 @@ class VoicePipeline:
 
         if pending.get("kind", "") == "native_graph_permission":
             decision = confirmation_decision(user_message)
-            if decision == "no":
-                self.conversation_session.clear_pending_clarification()
-                return "실행을 취소했습니다."
-            if decision != "yes":
+            consent_stage = str(
+                pending.get("calendar_consent_stage", "schedule")
+            )
+            invitation_candidate = graph_has_invitation_candidate(
+                pending.get("graph")
+            )
+            if (
+                consent_stage == "schedule"
+                and invitation_candidate
+                and decision == "yes"
+            ):
+                updated = dict(pending)
+                updated["calendar_consent_stage"] = "invitation"
+                updated["question"] = native_invitation_question(
+                    pending.get("graph")
+                )
+                self.conversation_session.set_pending_clarification(updated)
+                return updated["question"]
+            if decision not in {"yes", "no"}:
                 self.conversation_session.advance_pending_clarification_turn()
                 return str(
                     pending.get("question")
@@ -1862,14 +1907,38 @@ class VoicePipeline:
             if executor is None:
                 self.conversation_session.clear_pending_clarification()
                 return "Native Graph 실행기를 찾지 못했습니다."
+            graph = pending["graph"]
+            snapshot = pending["snapshot"]
+            validation_report = pending["validation_report"]
+            session = pending["session"]
+            pending_node_ids = tuple(pending.get("pending_node_ids", ()))
+            if consent_stage == "invitation":
+                desired_invitation = decision == "yes"
+                if graph_sends_calendar_invitations(graph) != desired_invitation:
+                    graph, snapshot, validation_report = calendar_invitation_variant(
+                        self.native_planning_coordinator,
+                        pending,
+                        desired_invitation,
+                    )
+                    session = None
+                    pending_node_ids = tuple(
+                        node.node_id
+                        for node in graph.nodes
+                        if node.capability_id == "calendar.create_event"
+                    )
             execution = executor.execute(
-                pending["graph"],
-                pending["snapshot"],
-                pending["validation_report"],
+                graph,
+                snapshot,
+                validation_report,
                 confirmed_node_ids=tuple(
-                    pending.get("pending_node_ids", ())
+                    pending_node_ids if decision == "yes" or consent_stage == "invitation" else ()
                 ),
-                session=pending["session"],
+                rejected_node_ids=tuple(
+                    pending_node_ids
+                    if decision == "no" and consent_stage != "invitation"
+                    else ()
+                ),
+                session=session,
                 correlation_id=self.get_session_id(),
                 goal=pending.get("goal"),
                 success_criteria_mappings=tuple(
@@ -2919,6 +2988,105 @@ def is_unprompted_short_follow_up_noise(message):
             return True
 
     return False
+
+
+def native_permission_question(graph):
+    """Ask only for the Calendar mutation; invitation consent is separate."""
+    calendar_nodes = tuple(
+        node
+        for node in getattr(graph, "nodes", ())
+        if getattr(node, "capability_id", "") == "calendar.create_event"
+    )
+    if calendar_nodes:
+        return (
+            "일정 등록에는 사용자 확인이 필요합니다. 내 캘린더에만 "
+            "일정을 생성하며 상대방에게 초대 메일은 아직 보내지 "
+            "않습니다. 일정을 등록할까요?"
+        )
+    return "외부 변경을 계속하려면 사용자 확인이 필요합니다."
+
+
+def native_invitation_question(graph):
+    """Ask for the invitation as a second, independent external action."""
+    return (
+        "일정을 등록한 뒤 상대방에게 Google Calendar 초대장도 "
+        "보낼까요?"
+    )
+
+
+def graph_has_invitation_candidate(graph):
+    """Return whether a Calendar create has a resolved attendee candidate."""
+    return any(
+        node.capability_id == "calendar.create_event"
+        and "participants" in node.inputs
+        for node in getattr(graph, "nodes", ())
+    )
+
+
+def graph_sends_calendar_invitations(graph):
+    """Return the immutable plan's explicit invitation choice."""
+    for node in getattr(graph, "nodes", ()):
+        if node.capability_id != "calendar.create_event":
+            continue
+        binding = node.inputs.get("send_invitations")
+        if binding is not None:
+            return bool(binding.value)
+    return False
+
+
+def calendar_invitation_variant(coordinator, pending, enabled):
+    """Create and validate a new immutable graph version for invitation consent."""
+    from datetime import timezone
+    from uuid import uuid4
+
+    from jarvis.capability_planning.execution_snapshot import (
+        canonical_hash,
+        validation_projection,
+    )
+    from jarvis.native_task_graph import NativeTaskGraphSerializer
+
+    graph = pending["graph"]
+    nodes = []
+    for node in graph.nodes:
+        if node.capability_id != "calendar.create_event":
+            nodes.append(node)
+            continue
+        inputs = dict(node.inputs)
+        invitation = inputs.get("send_invitations")
+        if invitation is None:
+            raise ValueError("Calendar invitation choice is not represented in the graph.")
+        inputs["send_invitations"] = replace(invitation, value=bool(enabled))
+        nodes.append(replace(node, inputs=inputs))
+    now = datetime.now(timezone.utc)
+    variant = replace(
+        graph,
+        graph_id=f"{graph.graph_id}-invitation-{uuid4()}",
+        version=graph.version + 1,
+        nodes=tuple(nodes),
+        metadata={
+            **dict(graph.metadata),
+            "calendarInvitationApproved": str(bool(enabled)).lower(),
+        },
+        updated_at=now,
+    )
+    mappings = tuple(pending.get("mappings", ()))
+    report = coordinator.execution_snapshot_factory.validator.validate(
+        variant,
+        coordinator.capability_snapshot,
+        goal=pending.get("goal"),
+        mappings=mappings,
+    )
+    if not report.is_valid:
+        raise ValueError("Calendar invitation graph variant is invalid.")
+    original_snapshot = pending["snapshot"]
+    snapshot = replace(
+        original_snapshot,
+        graph_hash=canonical_hash(NativeTaskGraphSerializer.to_dict(variant)),
+        validation_hash=canonical_hash(validation_projection(report)),
+        snapshot_id=f"execution-plan-{uuid4()}",
+        created_at=now,
+    )
+    return variant, snapshot, report
 
 
 def is_context_free_confirmation(message):
@@ -4288,6 +4456,30 @@ def format_reminder_offset(minutes):
         return f"{hours}시간"
 
     return f"{minutes}분"
+
+
+def native_execution_failure_response(error, language="ko"):
+    error_text = str(error or "").upper()
+    language = str(language or "ko").lower()
+    if "PERMISSION_DENIED" in error_text or "AUTHENTICATION" in error_text:
+        return {
+            "ko": "Google 연락처 사용 권한이 없어 작업을 완료하지 못했습니다. Google 인증 권한을 확인해 주세요.",
+            "ja": "Google 連絡先の権限がないため、処理を完了できませんでした。Google の認証権限を確認してください。",
+            "en": "I couldn't complete the task because Google Contacts permission is unavailable. Please check Google authorization.",
+        }.get(language, "Google Contacts permission is unavailable.")
+    return {
+        "ko": "요청을 실행하지 못했습니다. 실행 기록에서 실패 원인을 확인해 주세요.",
+        "ja": "リクエストを実行できませんでした。実行履歴で原因を確認してください。",
+        "en": "I couldn't complete the request. Please check the execution history for details.",
+    }.get(language, "I couldn't complete the request.")
+
+
+def empty_response_fallback(language="ko"):
+    return {
+        "ko": "응답을 생성하지 못했습니다. 실행 기록을 확인해 주세요.",
+        "ja": "応答を生成できませんでした。実行履歴を確認してください。",
+        "en": "I couldn't generate a response. Please check the execution history.",
+    }.get(str(language or "ko").lower(), "I couldn't generate a response.")
 
 
 DEBUG_SEPARATOR = "\u2501" * 18

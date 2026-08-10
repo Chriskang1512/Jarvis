@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from time import perf_counter
+
 from dataclasses import replace
 from datetime import datetime, timezone
 from threading import RLock
@@ -32,7 +34,7 @@ class DashboardProjectionEngine:
                 item.last_event_sequence
                 for item in repository.recent_sessions(limit=1000)
             ),
-            default=self.sequence,
+            default=0,
         )
         lag = max(0, self.sequence - projected_sequence)
         self.health = ProjectionHealth(
@@ -42,6 +44,15 @@ class DashboardProjectionEngine:
             lag,
         )
         self._lock = RLock()
+        self.memory_assist = {
+            "status": "Idle", "candidates": 0, "selectedHints": 0,
+            "usedHints": 0, "rejectedCandidates": 0,
+            "revalidationsPassed": 0, "revalidationsFailed": 0,
+            "searchLatencyMs": 0,
+            "queryId": "", "goalId": "", "failure": "",
+        }
+        if lag:
+            self.rebuild()
 
     def apply(self, event_type, payload=None, occurred_at=None):
         with self._lock:
@@ -86,6 +97,30 @@ class DashboardProjectionEngine:
         session_id = str(
             payload.get("session_id") or payload.get("sessionId") or ""
         )
+        if lowered.startswith("runtime.planning.memory_search_"):
+            status = (
+                "Searching" if lowered.endswith("started")
+                else "Failed" if lowered.endswith("failed")
+                else "Complete"
+            )
+            self.memory_assist = {
+                "status": status,
+                "candidates": int(payload.get("candidateCount", 0)),
+                "selectedHints": int(payload.get("selectedHintCount", 0)),
+                "usedHints": int(self.memory_assist.get("usedHints", 0)),
+                "rejectedCandidates": int(payload.get("rejectedCandidateCount", 0)),
+                "revalidationsPassed": int(payload.get("revalidationPassed", 0)),
+                "revalidationsFailed": int(payload.get("revalidationFailed", 0)),
+                "searchLatencyMs": int(payload.get("searchLatencyMs", 0)),
+                "queryId": str(payload.get("queryId", "")),
+                "goalId": str(payload.get("goalId", "")),
+                "failure": str(payload.get("failure", "")),
+            }
+        elif lowered.endswith("runtime.planning.memory_hints_used"):
+            self.memory_assist = {
+                **self.memory_assist,
+                "usedHints": int(payload.get("usedHintCount", 0)),
+            }
         if not session_id:
             return None
         occurred_at = datetime.fromisoformat(event["occurredAt"].replace("Z", "+00:00"))
@@ -95,14 +130,30 @@ class DashboardProjectionEngine:
             started_at=occurred_at,
             current_runtime_state=RuntimeState.PLANNING,
             projection_version=self.version(),
+            execution_mode=str(payload.get("executionMode") or "NATIVE_GRAPH"),
+            graph_origin=str(payload.get("graphOrigin") or "NATIVE_TASK_GRAPH"),
+            projection_source=str(payload.get("projectionSource") or "NATIVE_EXECUTION"),
         )
         nodes = dict(session.nodes)
-        node_id = str(payload.get("node_id") or payload.get("nodeId") or "")
+        raw_node_id = str(
+            payload.get("node_id") or payload.get("nodeId")
+            or payload.get("step_id") or payload.get("current_step") or ""
+        )
+        node_id = raw_node_id
         node = nodes.get(node_id) if node_id else None
         changes = {"last_event_sequence": event["eventSequence"], "projection_version": self.version()}
+        for payload_key, model_key in (
+            ("executionMode", "execution_mode"),
+            ("graphOrigin", "graph_origin"),
+            ("projectionSource", "projection_source"),
+        ):
+            if payload.get(payload_key):
+                changes[model_key] = str(payload[payload_key])
 
         if "session_created" in lowered:
             changes.update(status="Running", execution_status="Running", current_runtime_state=RuntimeState.EXECUTING)
+            if str(payload.get("executionMode") or "") == "DIRECT":
+                changes["planner_status"] = "Skipped"
         elif "planner" in lowered and ("started" in lowered or "planning" in lowered):
             changes.update(planner_status="Running", current_runtime_state=RuntimeState.PLANNING)
         elif "snapshot_verified" in lowered or (
@@ -118,7 +169,14 @@ class DashboardProjectionEngine:
             )
             changes.update(current_node=node_id, execution_status="Running", current_runtime_state=RuntimeState.EXECUTING)
         elif ("node_completed" in lowered or "node_skipped" in lowered) and node_id:
-            nodes[node_id] = replace(node or NodeView(node_id), status="Skipped" if "skipped" in lowered else "Completed", finished_at=occurred_at)
+            nodes[node_id] = replace(
+                node or NodeView(node_id),
+                status="Skipped" if "skipped" in lowered else "Completed",
+                finished_at=occurred_at,
+                provider=str(payload.get("provider_id") or (node.provider if node else "")),
+                ability=str(payload.get("capability_id") or (node.ability if node else "")),
+                retry_count=int(payload.get("retry_count", node.retry_count if node else 0)),
+            )
             changes["current_node"] = ""
         elif "retry" in lowered:
             changes.update(retry_count=session.retry_count + (1 if "started" in lowered else 0), current_runtime_state=RuntimeState.EXECUTING)
@@ -153,21 +211,27 @@ class DashboardProjectionEngine:
                         ),
                     )
         elif "session_completed" in lowered:
+            summary = payload.get("execution_summary") or {}
             outcome = str(
-                (payload.get("execution_summary") or {}).get("outcome")
+                summary.get("outcome")
                 or payload.get("outcome")
                 or "Succeeded"
             )
-            failed = outcome not in {"Succeeded", "Partial"}
+            cancelled = outcome == "Cancelled"
+            failed = outcome not in {"Succeeded", "Partial", "Cancelled"}
+            verification = str(summary.get("goalVerificationStatus") or "")
             changes.update(
-                status="Failed" if failed else "Completed",
-                execution_status="Failed" if failed else "Completed",
+                status="Cancelled" if cancelled else ("Failed" if failed else "Completed"),
+                execution_status="Cancelled" if cancelled else ("Failed" if failed else "Completed"),
                 completed_at=occurred_at,
                 current_runtime_state=(
                     RuntimeState.FAILED if failed else RuntimeState.COMPLETED
                 ),
                 current_node="",
+                waiting_permission=False,
             )
+            if verification:
+                changes["verification_status"] = verification
         elif "session_failed" in lowered:
             changes.update(status="Failed", execution_status="Failed", completed_at=occurred_at, current_runtime_state=RuntimeState.FAILED, current_node="")
 
@@ -193,6 +257,7 @@ class DashboardProjectionEngine:
             "failed": sum(item.status == "Failed" for item in sessions),
             "lastEventSequence": self.sequence,
             "currentRuntimeState": self.current_runtime_state.value,
+            "memoryAssist": dict(self.memory_assist),
         }
 
     def rebuild(self):
@@ -219,14 +284,20 @@ class DashboardProjectionEngine:
 class SafeDashboardProjectionHandler:
     """Subscriber boundary that cannot fail Runtime execution."""
 
-    def __init__(self, engine, publish=None):
+    def __init__(self, engine, publish=None, legacy_adapter=None):
         self.engine = engine
         self.publish = publish
         self.failure_count = 0
+        self.latency_ms_by_correlation = {}
+        self.legacy_adapter = legacy_adapter or LegacyTaskProjectionAdapter()
 
     def handle_event(self, event):
+        started = perf_counter()
         event_type = getattr(event, "event_type", getattr(event, "name", type(event).__name__))
         raw = event.to_dict() if hasattr(event, "to_dict") else getattr(event, "__dict__", {})
+        correlation_id = str(
+            raw.get("correlation_id", "") if isinstance(raw, dict) else ""
+        )
         if isinstance(raw, dict) and isinstance(raw.get("payload"), dict):
             payload = dict(raw["payload"])
             payload.setdefault("aggregate_id", raw.get("aggregate_id", ""))
@@ -235,15 +306,106 @@ class SafeDashboardProjectionHandler:
             payload = raw
             occurred_at = None
         try:
-            projected_event, session = self.engine.apply(
-                event_type, payload, occurred_at=occurred_at
-            )
-            if self.publish:
-                self.publish(projected_event, session, self.engine.statistics())
+            session = None
+            for adapted_type, adapted_payload in self.legacy_adapter.adapt(
+                event_type, payload
+            ):
+                projected_event, session = self.engine.apply(
+                    adapted_type, adapted_payload, occurred_at=occurred_at
+                )
+                if self.publish:
+                    self.publish(projected_event, session, self.engine.statistics())
             return session
         except Exception:
             self.failure_count += 1
             return None
+        finally:
+            if correlation_id:
+                self.latency_ms_by_correlation[correlation_id] = max(
+                    0.0, (perf_counter() - started) * 1000
+                )
+
+
+class LegacyTaskProjectionAdapter:
+    """Translate legacy/direct task events into the common projection contract."""
+
+    SOURCE = {
+        "executionMode": "DIRECT",
+        "graphOrigin": "NONE",
+        "projectionSource": "LEGACY_TASK_ADAPTER",
+    }
+
+    def adapt(self, event_type, payload):
+        name = str(event_type or "")
+        lowered = name.casefold()
+        if not lowered.startswith("task"):
+            return ((name, dict(payload)),)
+        base = {**dict(payload), **self.SOURCE}
+        session_id = str(base.get("session_id") or base.get("task_id") or "")
+        base["session_id"] = session_id
+        if lowered == "taskstarted":
+            return (("runtime.execution.session_created", base),)
+        if lowered == "taskconfirmationrequired":
+            return (("runtime.execution.permission_requested", base),)
+        if lowered == "taskcancelled":
+            return (("runtime.execution.session_completed", {
+                **base,
+                "execution_summary": self.summary(base, "Cancelled"),
+            }),)
+        if lowered == "taskstatechanged":
+            reason = str(base.get("transition_reason") or "").casefold()
+            node_id = str(base.get("step_id") or base.get("current_step") or "")
+            if reason == "step_started" and node_id:
+                return (("runtime.execution.node_started", {
+                    **base, "node_id": f"step-{node_id}",
+                }),)
+            if reason == "step_result_verified" and node_id:
+                record = _legacy_step_record(base, node_id)
+                return (("runtime.execution.node_completed", self.node_payload(base, record)),)
+            return ()
+        if lowered == "taskcompleted":
+            events = [
+                ("runtime.execution.node_completed", self.node_payload(base, record))
+                for record in base.get("step_records", ())
+            ]
+            outcome = self.outcome(base.get("new_state"))
+            events.append(("runtime.execution.session_completed", {
+                **base,
+                "execution_summary": self.summary(base, outcome),
+            }))
+            return tuple(events)
+        return ()
+
+    @staticmethod
+    def outcome(value):
+        return {
+            "SUCCESS": "Succeeded",
+            "COMPLETED": "Succeeded",
+            "PARTIAL_SUCCESS": "Partial",
+            "CANCELLED": "Cancelled",
+        }.get(str(value or "FAILED").upper(), "Failed")
+
+    def summary(self, payload, outcome):
+        return {
+            "sessionId": payload.get("session_id", ""),
+            "snapshotId": "",
+            "finalGraphId": "",
+            "outcome": outcome,
+            "executionMode": self.SOURCE["executionMode"],
+            "graphOrigin": self.SOURCE["graphOrigin"],
+            "projectionSource": self.SOURCE["projectionSource"],
+            "goalVerificationStatus": "Skipped",
+        }
+
+    @staticmethod
+    def node_payload(base, record):
+        return {
+            **base,
+            "node_id": f"step-{record.get('step_index')}",
+            "capability_id": str(record.get("tool_name") or ""),
+            "provider_id": str(record.get("provider") or ""),
+            "retry_count": max(0, int(record.get("attempts", 1)) - 1),
+        }
 
 
 def safe_payload(value):

@@ -13,6 +13,7 @@
     <nav id="nav">
       <button class="active" data-view="home">⌂ <span>Home</span></button>
       <button id="runtime-nav" class="runtime-nav state-idle" data-view="runtime">◉ <span>Runtime</span><i id="runtime-nav-beacon"></i></button>
+      <button data-view="analytics">⌁ <span>Analytics</span></button>
       <button data-view="tasks">✓ <span>Tasks</span></button>
       <button data-view="memory">◇ <span>Memory</span></button>
       <button data-view="artifacts">▣ <span>Artifacts</span></button>
@@ -36,6 +37,13 @@
     <header><div><p class="eyebrow">JARVIS v1.5 · DASHBOARD RUNTIME</p><h1 id="title">System overview</h1></div><div class="header-runtime-actions"><button id="runtime-sound-test" class="runtime-sound-test" title="Play the Runtime sound check">TEST</button><button id="runtime-sound-toggle" class="runtime-sound-toggle" aria-pressed="true" title="Toggle subtle Runtime state sounds">SOUND ON</button><div class="clock" id="clock"></div></div></header>
 
     <section id="home" class="view active">
+      <section class="system-health-overview" aria-label="System health overview">
+        <article class="system-health-score"><span>SYSTEM HEALTH</span><strong id="home-system-health">--</strong><small id="home-system-grade">Awaiting execution data</small></article>
+        <article><span>RELIABILITY</span><strong id="home-reliability">--</strong><small>Operational trust</small></article>
+        <article><span>LATENCY</span><strong id="home-provider-latency">--</strong><small>Weighted Provider average</small></article>
+        <article><span>TOP PROVIDER</span><strong id="home-top-provider">Not observed</strong><small id="home-top-provider-meta">No calls</small></article>
+        <article><span>TOP ABILITY</span><strong id="home-top-ability">Not observed</strong><small id="home-top-ability-meta">No executions</small></article>
+      </section>
       <section class="ops-command" aria-labelledby="ops-heading">
         <div class="ops-primary">
           <div class="ops-state-mark" id="ops-state-mark"><i></i><span>RUNTIME STATE</span><strong id="ops-runtime-state">IDLE</strong></div>
@@ -49,6 +57,7 @@
         </div>
         <div id="ops-permission" class="ops-permission" hidden><span>PERMISSION REQUIRED</span><strong>Jarvis is waiting for your approval.</strong></div>
         <div class="ops-kpis">
+          <article class="runtime-score-home"><span>RUNTIME SCORE</span><strong id="ops-runtime-score">100</strong><small>Quality composite</small></article>
           <article><span>REMAINING NODES</span><strong id="ops-remaining">0</strong><small id="ops-progress-label">Graph idle</small></article>
           <article><span>RETRY</span><strong id="ops-retry">0</strong><small>Current execution</small></article>
           <article><span>MEMORY TODAY</span><strong id="ops-memory">0</strong><small id="ops-memory-state">Ready</small></article>
@@ -137,7 +146,24 @@
       </div>
     </section>
 
-    <section id="runtime" class="view"><div class="section-head"><h2>Runtime</h2><p>Read-only event projection of active and recent execution.</p></div><div id="runtime-cards" class="metrics runtime"></div><div class="grid"><article class="panel"><div class="panel-head"><div><label>RUNNING SESSIONS</label><h3>Live execution</h3></div><span id="projection-health" class="live">HEALTHY</span></div><div id="running-sessions" class="monitor"></div></article><article class="panel"><div class="panel-head"><div><label>RECENT SESSIONS</label><h3>Execution history</h3></div></div><div id="recent-sessions" class="monitor"></div></article></div><article class="panel"><div class="panel-head"><div><label>TURN QUEUE</label><h3>Waiting execution owners</h3></div></div><div id="turn-queue" class="monitor"></div></article></section>
+    <section id="runtime" class="view"><div class="section-head"><h2>Runtime</h2><p>Read-only event projection of active and recent execution.</p></div><div id="runtime-cards" class="metrics runtime"></div><div class="grid"><article class="panel"><div class="panel-head"><div><label>RUNNING SESSIONS</label><h3>Live execution</h3></div><span id="projection-health" class="live">HEALTHY</span></div><div id="running-sessions" class="monitor"></div></article><article class="panel"><div class="panel-head"><div><label>RECENT SESSIONS</label><h3>Execution history</h3></div></div><div id="recent-sessions" class="monitor"></div></article></div><article class="panel"><div class="panel-head"><div><label>MEMORY ASSIST</label><h3>Planner experience search</h3></div><span id="memory-assist-status" class="live">IDLE</span></div><div id="memory-assist" class="monitor"></div></article><article class="panel"><div class="panel-head"><div><label>TURN QUEUE</label><h3>Waiting execution owners</h3></div></div><div id="turn-queue" class="monitor"></div></article></section>
+    <section id="analytics" class="view">
+      <div class="section-head"><h2>Runtime Analytics</h2><p>Incremental quality, reliability and performance insights from immutable ExecutionSummary data.</p></div>
+      <div id="analytics-summary" class="analytics-summary"></div>
+      <div class="analytics-layout">
+        <article class="panel analytics-wide"><div class="panel-head"><div><label>WEEKLY TREND</label><h3>Goals, reliability and execution time</h3></div><span id="analytics-health" class="live">HEALTHY</span></div><div id="analytics-trends" class="analytics-trends"></div></article>
+        <article class="panel"><div class="panel-head"><div><label>TIME DISTRIBUTION</label><h3>Runtime phases</h3></div></div><div id="analytics-timeline" class="analytics-bars"></div></article>
+        <article class="panel"><div class="panel-head"><div><label>PROVIDER HEALTH</label><h3>Calls and latency</h3></div></div><div id="analytics-providers" class="analytics-list"></div></article>
+        <article class="panel"><div class="panel-head"><div><label>ABILITY USAGE</label><h3>Most used capabilities</h3></div></div><div id="analytics-abilities" class="analytics-list"></div></article>
+        <article class="panel"><div class="panel-head"><div><label>FAILURE ANALYTICS</label><h3>Failure classification</h3></div></div><div id="analytics-failures" class="analytics-failures"></div></article>
+        <article class="panel"><div class="panel-head"><div><label>OPERATING INSIGHT</label><h3>Budget & bottleneck</h3></div></div><div id="analytics-insight" class="analytics-insight"></div></article>
+        <article class="panel"><div class="panel-head"><div><label>TREND SIGNALS</label><h3>7-day operational direction</h3></div></div><div id="analytics-signals" class="analytics-signals"></div></article>
+        <article class="panel analytics-wide"><div class="panel-head"><div><label>JARVIS REPORT</label><h3>Today's Runtime report</h3></div><span id="daily-report-date" class="live">TODAY</span></div><div id="daily-runtime-report" class="daily-runtime-report"></div></article>
+        <article class="panel"><div class="panel-head"><div><label>WEEKLY REVIEW</label><h3 id="weekly-review-title">Current week</h3></div></div><div id="weekly-runtime-review" class="periodic-runtime-review"></div></article>
+        <article class="panel"><div class="panel-head"><div><label>MONTHLY REVIEW</label><h3 id="monthly-review-title">Current month</h3></div></div><div id="monthly-runtime-review" class="periodic-runtime-review"></div></article>
+        <article class="panel analytics-wide"><div class="panel-head"><div><label>RUNTIME ACHIEVEMENTS</label><h3>Growth history</h3></div><span id="achievement-count" class="live">0 UNLOCKED</span></div><div id="runtime-achievements" class="runtime-achievements"></div></article>
+      </div>
+    </section>
     <section id="tasks" class="view">
       <div class="section-head"><h2>Tasks</h2><p>Current execution states and preflight validation.</p></div>
       <div id="task-list" class="list"></div>
@@ -149,7 +175,7 @@
         </div>
       </div>
     </section>
-    <section id="memory" class="view"><div class="section-head"><h2>Memory</h2><p>Inspectable long-term knowledge. Delete with intent.</p></div><div class="toolbar"><input id="memory-search" placeholder="Search memory"><button id="memory-find">Search</button></div><div id="memory-list" class="cards"></div></section>
+    <section id="memory" class="view"><div class="section-head"><h2>Memory</h2><p>Inspectable long-term knowledge. Delete with intent.</p></div><div class="grid"><article class="panel"><div class="panel-head"><div><label>MEMORY HEALTH</label><h3>Lifecycle distribution</h3></div></div><div id="memory-lifecycle-health" class="monitor"></div></article><article class="panel"><div class="panel-head"><div><label>LIFECYCLE ACTIVITY</label><h3>Recent state changes</h3></div></div><div id="memory-lifecycle-activity" class="monitor"></div></article></div><div class="toolbar"><input id="memory-search" placeholder="Search memory"><button id="memory-find">Search</button></div><div id="memory-list" class="cards"></div></section>
     <section id="artifacts" class="view"><div class="section-head"><h2>Artifacts</h2><p>Provider-neutral outputs, provenance and relationships.</p></div><div class="toolbar"><input id="artifact-search" placeholder="Search artifacts"><button id="artifact-find">Search</button></div><div id="artifact-stats" class="metrics"></div><div id="artifact-list" class="cards"></div></section>
     <section id="events" class="view"><div class="section-head"><h2>EventBus Viewer</h2><p>The canonical real-time event stream.</p></div><div id="event-list" class="event-table"></div></section>
     <section id="logs" class="view"><div class="section-head"><h2>Logs</h2><p>Search and filter normalized runtime records.</p></div><div class="toolbar"><input id="log-search" placeholder="Search logs"><select id="log-level"><option value="">All levels</option><option>ERROR</option><option>WARN</option><option>INFO</option></select></div><div id="log-list" class="event-table"></div></section>

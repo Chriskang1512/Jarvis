@@ -7,7 +7,7 @@ from jarvis.abilities.native.calendar.query import CalendarQuery
 from jarvis.config.loader import create_config_from_dict
 from jarvis.providers.google.auth import GoogleAuthManager, GoogleAuthStatus
 from jarvis.providers.google.calendar.mapper import GoogleCalendarMapper, google_exclusive_end_display_date
-from jarvis.providers.google.calendar.provider import GoogleCalendarProvider
+from jarvis.providers.google.calendar.provider import GoogleCalendarProvider, create_google_event_body
 from jarvis.providers.google.config import GOOGLE_CALENDAR_READONLY_SCOPE, GOOGLE_CALENDAR_SCOPE, GoogleProviderConfig
 from jarvis.providers.google.context import GoogleProviderContext
 from jarvis.providers.google.credentials import GoogleCredentialStore
@@ -17,6 +17,42 @@ from jarvis.providers.google.request_executor import GoogleRequestExecutor
 
 
 class TestGoogleCalendarProvider(unittest.TestCase):
+    def test_contact_participant_uses_email_not_object_representation(self):
+        contact = SimpleNamespace(
+            display_name="Aya",
+            emails=("aya@example.com",),
+            phones=("010-0000-0000",),
+        )
+
+        body = create_google_event_body(
+            CalendarQuery(
+                action="create",
+                title="Meet Aya",
+                date="2026-08-06",
+                time="15:00",
+                participants=[contact],
+                send_invitations=True,
+            ),
+            "Asia/Seoul",
+        )
+
+        self.assertEqual([{"email": "aya@example.com"}], body["attendees"])
+        self.assertNotIn("SimpleNamespace", body["attendees"][0]["email"])
+
+    def test_contact_participant_does_not_invite_without_explicit_flag(self):
+        body = create_google_event_body(
+            CalendarQuery(
+                action="create",
+                title="Meet Aya",
+                date="2026-08-06",
+                time="15:00",
+                participants=[SimpleNamespace(emails=("aya@example.com",))],
+            ),
+            "Asia/Seoul",
+        )
+
+        self.assertNotIn("attendees", body)
+
     def test_missing_credentials_requires_auth(self):
         missing_path = Path("tmp") / "tests" / "missing_google_token.json"
         manager = GoogleAuthManager(

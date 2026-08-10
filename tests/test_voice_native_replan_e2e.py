@@ -126,7 +126,14 @@ class TestVoiceNativeReplanEndToEnd(unittest.TestCase):
             replanned_session.snapshot_id,
         )
 
-        final_reply = pipeline.try_pending_clarification_reply("네")
+        invitation_reply = pipeline.try_pending_clarification_reply("네")
+
+        self.assertIn("Google Calendar", invitation_reply)
+        invitation = conversation.get_pending_clarification()
+        self.assertEqual("native_graph_permission", invitation["kind"])
+        self.assertEqual("invitation", invitation["calendar_consent_stage"])
+
+        final_reply = pipeline.try_pending_clarification_reply("아니")
 
         self.assertIn("event-1", final_reply)
         self.assertEqual(

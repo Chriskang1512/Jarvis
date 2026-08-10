@@ -134,6 +134,7 @@ class ObservabilityHub:
             "turn_owner": "",
             "turn_state": "",
             "turn_started_at": "",
+            "interaction_started_at": "",
             "turn_timeout": "",
             "turn_soft_timeout": "",
             "turn_hard_timeout": "",
@@ -268,6 +269,14 @@ class ObservabilityHub:
         if name == "runtime.state.changed":
             status = state.get("state")
         if name == "runtime.lock.acquired":
+            conversation_id = str(state.get("conversation_id", ""))
+            if (
+                not self.runtime["interaction_started_at"]
+                or conversation_id != self.runtime["turn_conversation_id"]
+            ):
+                self.runtime["interaction_started_at"] = str(
+                    state.get("started_at", observation["timestamp"])
+                )
             self.runtime["turn_owner"] = str(state.get("owner", "")).upper()
             self.runtime["turn_state"] = str(state.get("state", "")).upper()
             self.runtime["turn_started_at"] = str(state.get("started_at", ""))
@@ -277,7 +286,7 @@ class ObservabilityHub:
             self.runtime["turn_priority"] = int(state.get("priority", 0) or 0)
             self.runtime["turn_priority_name"] = str(state.get("priority_name", ""))
             self.runtime["turn_source"] = str(state.get("source", ""))
-            self.runtime["turn_conversation_id"] = str(state.get("conversation_id", ""))
+            self.runtime["turn_conversation_id"] = conversation_id
             self.runtime["turn_id"] = str(state.get("turn_id", ""))
             self.runtime["turn_task_id"] = str(state.get("task_id", ""))
             self.runtime["turn_step_id"] = str(state.get("step_id", ""))
@@ -349,6 +358,8 @@ class ObservabilityHub:
         if "wake" in name:
             self.runtime["wake"] = str(state.get("status", state.get("state", "READY"))).upper()
             self.runtime["voice"] = "wake"
+            if self.runtime["wake"] in {"READY", "WAKE_LISTENING"}:
+                self.runtime["interaction_started_at"] = ""
         elif "stt" in name or "listen" in name:
             self.runtime["voice"] = "listening"
         elif "tts" in name:

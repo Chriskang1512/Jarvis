@@ -482,6 +482,7 @@ class TaskRunner:
                     started_at=started_at,
                     completed_at=now_iso(),
                     duration_ms=elapsed_ms(step_started),
+                    provider=provider_from_tool_result(tool_result),
                 )
                 trace_event(
                     "task.step.completed",
@@ -508,6 +509,7 @@ class TaskRunner:
                     started_at=started_at,
                     completed_at=now_iso(),
                     duration_ms=elapsed_ms(step_started),
+                    provider=provider_from_tool_result(tool_result),
                 )
                 trace_event(
                     "task.step.failed",
@@ -612,6 +614,15 @@ class TaskRunner:
 def validate_step_result(step_result):
     """Return whether one step result is valid enough to continue."""
     return bool(getattr(step_result, "success", False))
+
+
+def provider_from_tool_result(tool_result):
+    output = getattr(tool_result, "output", None)
+    metadata = getattr(output, "metadata", None)
+    if isinstance(metadata, dict):
+        return str(metadata.get("provider") or "")
+    data = getattr(output, "data", None)
+    return str(getattr(data, "provider", "") or "")
 
 
 def validate_tool_result(step, tool_result):

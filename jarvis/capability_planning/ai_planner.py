@@ -154,6 +154,19 @@ def create_planner_prompt(request):
             "task": "Create one NativeTaskGraph JSON object only. Do not execute.",
             "goal": request.goal.to_dict(),
             "semanticContext": request.semantic_context.to_dict(),
+            "memoryHints": [
+                {
+                    "hintId": hint.hint_id,
+                    "summary": hint.summary,
+                    "recommendedSteps": list(hint.recommended_steps),
+                    "stepsToAvoid": list(hint.steps_to_avoid),
+                    "requiredRevalidation": list(hint.required_revalidation),
+                    "confidence": hint.confidence,
+                    "rankingScore": hint.ranking_score,
+                    "advisoryOnly": True,
+                }
+                for hint in request.memory_hints[:3]
+            ],
             "capabilitySnapshot": snapshot_to_dict(request.capability_snapshot),
             "planningPolicy": {
                 "maxNodes": request.planning_policy.max_nodes,
@@ -185,6 +198,9 @@ def create_planner_prompt(request):
                 "free-form explanation",
                 "invented required input",
                 "execution state",
+                "treat memory as authoritative",
+                "reuse prior permission",
+                "reuse external id without revalidation",
             ],
             "example": {
                 "binding": {

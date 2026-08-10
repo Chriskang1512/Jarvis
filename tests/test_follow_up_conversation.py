@@ -30,6 +30,7 @@ from jarvis.voice import (
 from jarvis.voice.conversation import DEFAULT_LAST_MEMORY_RESULT_TURNS
 from jarvis.runtime.conversation_task import confirmation_decision as calendar_confirmation_decision
 from jarvis.runtime.conversation_task import (
+    FIELD_PARTICIPANTS,
     FIELD_TITLE,
     FIELD_TIME,
     extract_calendar_fields,
@@ -46,6 +47,8 @@ from jarvis.voice.pipeline import (
     is_context_free_confirmation,
     is_unprompted_short_follow_up_noise,
     mail_reply_offer_decision,
+    native_invitation_question,
+    native_permission_question,
     runtime_result_from_plan_result,
     should_skip_embedded_google_calendar_reminder_continuation,
 )
@@ -166,6 +169,14 @@ class TestFollowUpConversationMode(unittest.TestCase):
         self.assertEqual(extract_calendar_fields("내일 오후 세시")[FIELD_TIME], "15:00")
         self.assertEqual(extract_calendar_fields("오후 세시")[FIELD_TIME], "15:00")
         self.assertEqual(extract_calendar_fields("세 시")[FIELD_TIME], "15:00")
+
+    def test_calendar_conversation_extracts_role_before_meeting_as_participant(self):
+        task = start_calendar_conversation_task(
+            "내일 오후 3시에 교수 만나기 일정 등록해"
+        )
+
+        self.assertEqual(["교수"], task.fields[FIELD_PARTICIPANTS])
+        self.assertNotEqual(FIELD_PARTICIPANTS, task.pending_clarification)
 
     def test_conversation_session_creation_and_timeout(self):
         """Check ConversationSession tracks state and timeout."""
@@ -919,6 +930,74 @@ class TestFollowUpConversationMode(unittest.TestCase):
             calls[0][1]["confirmed_node_ids"],
         )
         self.assertIsNone(conversation.get_pending_clarification())
+
+    def test_calendar_invitation_permission_is_a_separate_second_consent(self):
+        calls = []
+        completed = SimpleNamespace(
+            requires_permission=False,
+            error="",
+            graph_outputs={"primary": "완료"},
+            session=SimpleNamespace(),
+        )
+        executor = SimpleNamespace(
+            execute=lambda *args, **kwargs: calls.append((args, kwargs))
+            or completed
+        )
+        invitation_binding = SimpleNamespace(value=True)
+        graph = SimpleNamespace(
+            nodes=(
+                SimpleNamespace(
+                    node_id="calendar-create",
+                    capability_id="calendar.create_event",
+                    inputs={
+                        "participants": SimpleNamespace(),
+                        "send_invitations": invitation_binding,
+                    },
+                ),
+            )
+        )
+        conversation = create_conversation_session(follow_up_timeout=30)
+        conversation.set_pending_clarification(
+            {
+                "kind": "native_graph_permission",
+                "graph": graph,
+                "snapshot": "snapshot",
+                "validation_report": "report",
+                "session": "session",
+                "pending_node_ids": ("calendar-create",),
+                "question": native_permission_question(graph),
+            }
+        )
+        pipeline = VoicePipeline(
+            None,
+            None,
+            None,
+            None,
+            conversation_session=conversation,
+            native_planning_coordinator=SimpleNamespace(
+                graph_executor=executor
+            ),
+        )
+
+        first_reply = pipeline.try_pending_clarification_reply("응")
+
+        self.assertEqual(native_invitation_question(graph), first_reply)
+        self.assertEqual([], calls)
+        self.assertEqual(
+            "invitation",
+            conversation.get_pending_clarification()[
+                "calendar_consent_stage"
+            ],
+        )
+
+        second_reply = pipeline.try_pending_clarification_reply("응")
+
+        self.assertEqual("완료", second_reply)
+        self.assertEqual(1, len(calls))
+        self.assertEqual(
+            ("calendar-create",),
+            calls[0][1]["confirmed_node_ids"],
+        )
 
     def test_calendar_mail_recipient_reply_is_normalized(self):
         from jarvis.voice.pipeline import normalize_mail_recipient_answer

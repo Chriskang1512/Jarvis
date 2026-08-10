@@ -240,6 +240,7 @@ def normalize_query(input_data, parser=None):
             description=str(input_data.get("description", "")),
             location=str(input_data.get("location", "")),
             participants=list(input_data.get("participants", [])),
+            send_invitations=bool(input_data.get("send_invitations", False)),
             raw_text=str(input_data.get("raw_text", "")),
             event_id=str(input_data.get("event_id", "")),
             time_min=input_data.get("time_min"),
