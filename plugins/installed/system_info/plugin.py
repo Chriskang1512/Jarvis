@@ -1,4 +1,5 @@
 import ctypes
+from pathlib import Path
 import platform
 import shutil
 
@@ -24,6 +25,38 @@ class MemoryReadCapability(PluginCapability):
     id = "system.memory.read"
 
     def execute(self, input_data, context):
+        system = platform.system()
+        if system == "Linux":
+            return self._read_linux()
+        if system == "Windows":
+            return self._read_windows()
+        raise OSError(f"Physical memory status is not supported on {system}")
+
+    @staticmethod
+    def _read_linux():
+        values = {}
+        try:
+            for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+                key, _, raw = line.partition(":")
+                if key in ("MemTotal", "MemAvailable"):
+                    amount, unit = raw.split()
+                    if unit != "kB" or key in values:
+                        raise ValueError
+                    values[key] = int(amount) * 1024
+            total = values["MemTotal"]
+            available = values["MemAvailable"]
+            if not 0 <= available <= total or total == 0:
+                raise ValueError
+        except (KeyError, UnicodeError, ValueError) as exc:
+            raise OSError("Invalid physical memory counters in /proc/meminfo") from exc
+        return {
+            "total": total,
+            "available": available,
+            "usedPercent": (total - available) * 100 // total,
+        }
+
+    @staticmethod
+    def _read_windows():
         class Status(ctypes.Structure):
             _fields_ = [
                 ("length", ctypes.c_ulong), ("load", ctypes.c_ulong),
