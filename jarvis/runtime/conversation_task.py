@@ -896,12 +896,14 @@ def confirmation_decision(text):
     """Return yes/no/unknown."""
     normalized = normalize_confirmation_text(text)
 
+    if confirmation_text_matches(normalized, ["아니", "취소", "하지마", "안 해", "됐어", "보류"]):
+        return "no"
+
     if confirmation_text_matches(
         normalized,
         [
             "응",
             "웅",
-            "음",
             "어",
             "엉",
             "응응",
@@ -935,8 +937,6 @@ def confirmation_decision(text):
     ):
         return "yes"
 
-    if confirmation_text_matches(normalized, ["아니", "취소", "하지마", "안 해", "됐어"]):
-        return "no"
 
     return ""
 

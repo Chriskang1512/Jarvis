@@ -373,7 +373,23 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return self._json({"error": str(error)}, 400)
 
     def do_POST(self):
-        if urlparse(self.path).path != "/api/memory/lifecycle/evaluate":
+        path = urlparse(self.path).path
+        if path.startswith("/api/plugins/"):
+            parts = path.strip("/").split("/")
+            if len(parts) != 4 or parts[0:2] != ["api", "plugins"]:
+                return self._json({"error": "Not found"}, 404)
+            plugin_id, action = parts[2], parts[3]
+            registry = self.dashboard.plugin_registry
+            if registry is None:
+                return self._json({"error": "Plugin Registry unavailable"}, 503)
+            try:
+                record = registry.enable(plugin_id) if action == "enable" else registry.disable(plugin_id) if action == "disable" else None
+                if record is None:
+                    return self._json({"error": "Unsupported Plugin action"}, 400)
+                return self._json(record.to_dict())
+            except (KeyError, RuntimeError, ValueError) as error:
+                return self._json({"error": str(error)}, 409)
+        if path != "/api/memory/lifecycle/evaluate":
             return self._json({"error": "Not found"}, 404)
         service = self.dashboard.execution_memory_service
         if service is None:
@@ -390,6 +406,18 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urlparse(self.path).path
+        if path.startswith("/api/plugins/"):
+            plugin_id = path.rsplit("/", 1)[-1]
+            registry = self.dashboard.plugin_registry
+            record = registry.get_plugin(plugin_id) if registry else None
+            if record is None or not getattr(record, "directory", ""):
+                return self._json({"error": "Installed Plugin not found"}, 404)
+            try:
+                from jarvis.plugins import PluginInstaller
+                PluginInstaller(Path(record.directory).parent, registry=registry).uninstall(plugin_id)
+                return self._json({"uninstalled": True, "pluginId": plugin_id})
+            except Exception as error:
+                return self._json({"error": str(error)}, 409)
         if not path.startswith("/api/memory/"):
             return self._json({"error": "Not found"}, 404)
         memory_id = path.rsplit("/", 1)[-1]
@@ -624,7 +652,7 @@ def _registry_items(registry, method_name):
     if method is None:
         return []
     items = method()
-    return [
+    result = [
         item.to_dict()
         if hasattr(item, "to_dict")
         else asdict(item)
@@ -632,6 +660,11 @@ def _registry_items(registry, method_name):
         else getattr(item, "__dict__", str(item))
         for item in items
     ]
+    if hasattr(registry, "security_snapshot"):
+        for value in result:
+            if isinstance(value, dict) and value.get("id"):
+                value.update(registry.security_snapshot(value["id"]))
+    return result
 
 
 def _ability_items(registry, metrics=None):

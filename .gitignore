@@ -15,9 +15,11 @@ data/wake_calibration.json
 data/*.db
 data/*.db-shm
 data/*.db-wal
+/data/plugins/
 logs/*.log
 output/
 tmp/
+/plugins/installed/*/.jarvis-installation.json
 
 # Environment secrets
 .env

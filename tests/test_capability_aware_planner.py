@@ -159,6 +159,15 @@ def planned(specification):
 
 
 class TestCapabilityAwarePlanner(unittest.TestCase):
+    def test_self_mail_send_builds_native_confirm_required_graph(self):
+        result = planned(goal("내 메일로 테스트 메일 보내줘", "mail", date=""))
+        self.assertEqual(PlannerStatus.PLANNED, result.status)
+        self.assertEqual(("mail.send",), tuple(node.capability_id for node in result.graph.nodes))
+        node = result.graph.nodes[0]
+        self.assertEqual("__SELF__", node.inputs["recipient"].value)
+        self.assertEqual("테스트", node.inputs["subject"].value)
+        self.assertEqual(PermissionRequirement.CONFIRM_REQUIRED, node.permission_requirement)
+
     def test_01_capability_descriptor_creation(self):
         descriptor = CapabilityDescriptor(
             "example.read",

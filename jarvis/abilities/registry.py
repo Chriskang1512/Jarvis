@@ -81,6 +81,13 @@ class AbilityRegistry:
             )
         candidates[metadata.implementation_id] = metadata
 
+    def unregister_operation(self, capability, operation=""):
+        """Remove one dynamically registered operation and its candidates."""
+        operation_id = capability if not operation else f"{capability}.{operation}"
+        removed = self.operation_index.pop(operation_id, None)
+        self.operation_candidates.pop(operation_id, None)
+        return removed
+
     def list_operation_candidates(self, capability, operation=""):
         """Return deterministic implementation candidates for an operation."""
         operation_id = capability if not operation else f"{capability}.{operation}"

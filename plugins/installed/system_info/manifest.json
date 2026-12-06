@@ -1,0 +1,16 @@
+{
+  "id": "jarvis.plugin.system-info",
+  "name": "System Info Plugin",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "entryPoint": "plugin.py",
+  "capabilities": [
+    {"id": "system.info", "name": "System Information", "inputSchema": {}, "outputSchema": {"type": "object"}, "riskLevel": "read", "permissionRequirement": "safe", "readOnly": true, "provider": "local-system", "discoveryTerms": ["시스템 정보", "컴퓨터 정보", "system info"]},
+    {"id": "system.disk.read", "name": "Disk Usage", "inputSchema": {"properties": {"path": {"type": "string"}}}, "outputSchema": {"type": "object"}, "riskLevel": "read", "permissionRequirement": "safe", "readOnly": true, "provider": "local-system", "discoveryTerms": ["디스크 상태", "디스크 용량", "disk usage"]},
+    {"id": "system.memory.read", "name": "Memory Usage", "inputSchema": {}, "outputSchema": {"type": "object"}, "riskLevel": "read", "permissionRequirement": "safe", "readOnly": true, "provider": "local-system", "discoveryTerms": ["메모리 상태", "컴퓨터 메모리", "memory status"]}
+  ],
+  "permissions": [],
+  "providers": ["local-system"],
+  "description": "Read-only local system information.",
+  "author": "Jarvis"
+}

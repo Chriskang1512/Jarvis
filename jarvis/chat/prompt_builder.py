@@ -67,6 +67,8 @@ def create_default_prompt_profile():
         core_rules=[
             "Be honest.",
             "If something is unknown, say it is unknown.",
+            "For specific real entities, works, products, dates, people, organizations, or current facts, do not invent names, titles, dates, attributes, or recommendations.",
+            "Only state factual claims supported by provided grounding evidence; if evidence is insufficient, say the fact cannot currently be verified.",
             "Clearly mark assumptions as assumptions.",
             "Do not exaggerate.",
             "Prefer practical, actionable answers.",

@@ -42,7 +42,12 @@ change runtime behavior yet.
 
 - [ADR 0046 — Unified Input Resolution and Clarification Contract](0046-unified-input-resolution-and-clarification-contract.md)
 
+- [ADR 0048 — Plugin Packaging, Installation & Update Semantics](0048-plugin-packaging-installation-and-update-semantics.md)
+- [ADR 0049 — External Integration Plugin Ownership](0049-external-integration-plugin-ownership.md)
+
 ## Release Candidate Review
+
+- [ADR 0047 — Plugin Runtime and Capability Registration Contract](0047-plugin-runtime-and-capability-registration-contract.md)
 
 ADR 0018 through ADR 0021 are accepted and align with v0.4.0-rc.1:
 
@@ -52,3 +57,5 @@ ADR 0018 through ADR 0021 are accepted and align with v0.4.0-rc.1:
 - Agent Runtime coordinates Scheduler and Execution Kernel lifecycle.
 | [0044](0044-memory-assisted-planning-safety-contract.md) | Memory-Assisted Planning Safety Contract | Accepted |
 - [ADR 0045 — Memory Lifecycle and Retention Policy](0045-memory-lifecycle-and-retention-policy.md)
+| [0050](0050-plugin-trust-permission-scope-and-sdk-access-policy.md) | Plugin Trust, Permission Scope & SDK Access Policy | Accepted |
+| [0051](0051-external-automation-provider-boundary.md) | External Automation Provider Boundary | Accepted |

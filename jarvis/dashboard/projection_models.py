@@ -105,6 +105,7 @@ class RuntimeSessionView:
     execution_mode: str = "NATIVE_GRAPH"
     graph_origin: str = "NATIVE_TASK_GRAPH"
     projection_source: str = "NATIVE_EXECUTION"
+    terminal_reason: str = ""
 
     def __post_init__(self):
         object.__setattr__(self, "started_at", normalized_datetime(self.started_at))

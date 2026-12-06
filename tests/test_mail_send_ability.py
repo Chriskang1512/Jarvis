@@ -12,6 +12,20 @@ from jarvis.tools import ToolRegistry
 
 
 class TestMailSendAbility(unittest.TestCase):
+    def test_authenticated_self_recipient_is_resolved_before_confirmation(self):
+        provider = FakeSendProvider()
+        provider.get_profile_email = lambda: "self@example.com"
+        ability = MailAbility(provider=provider)
+
+        result = ability.execute({
+            "action": "send", "recipient": "__SELF__",
+            "subject": "테스트", "body": "테스트",
+        })
+
+        self.assertTrue(result.success)
+        self.assertTrue(result.data.requires_confirmation)
+        self.assertEqual(("self@example.com",), result.metadata["query"].to)
+        self.assertEqual([], provider.send_calls)
     def test_planner_routes_send_and_reply_actions(self):
         ability_registry = AbilityRegistry()
         ability_registry.register(MailAbility(provider=FakeSendProvider()))

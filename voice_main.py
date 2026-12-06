@@ -1,7 +1,7 @@
 import logging
 import os
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from jarvis.chat import ChatService, ProviderFactory, PromptBuilder, create_default_prompt_profile
@@ -26,6 +26,8 @@ from jarvis.debug_trace import subscribe_trace, trace_event, unsubscribe_trace
 from jarvis.diagnostics import DiagnosticsCollector, RuntimeDevConsole
 from jarvis.core.events import InMemoryEventBus
 from jarvis.graph_execution import CapabilityExecutionAdapter, GraphExecutor
+from jarvis.plugins import PluginLoader, production_plugin_security_policy
+from jarvis.plugins.sdk import HttpFacade, SecretFacade, read_plugin_env
 from jarvis.artifacts import ArtifactManager, SQLiteArtifactRepository
 from jarvis.execution_memory import (
     ExecutionMemoryService,
@@ -159,6 +161,29 @@ def main():
         config=config,
     )
     native_execution_enabled = is_native_execution_enabled()
+    plugin_loader = PluginLoader(
+        (Path(__file__).resolve().parent / "plugins" / "installed",),
+        ability_registry=tool_registry.ability_registry,
+        event_bus=event_bus,
+        settings={
+            **asdict(config),
+            "automation": {"n8n": {
+                "base_url": read_plugin_env("N8N_BASE_URL", ""),
+                "workflows_json": read_plugin_env("N8N_WORKFLOWS_JSON", "[]"),
+                "timeout_seconds": float(read_plugin_env("N8N_TIMEOUT_SECONDS", "30")),
+            }},
+        },
+        http=HttpFacade(),
+        secrets=SecretFacade({
+            "jarvis.plugin.automation": {
+                "api_key": read_plugin_env("N8N_API_KEY", ""),
+                "webhook_secret": read_plugin_env("N8N_WEBHOOK_SECRET", ""),
+            }
+        }),
+        security_policy=production_plugin_security_policy(event_bus=event_bus),
+        include_builtins=False,
+    )
+    plugin_registry = plugin_loader.load()
     capability_snapshot = CapabilityRegistryAdapter().create_snapshot(
         tool_registry.ability_registry,
         environment_constraints={
@@ -182,7 +207,10 @@ def main():
         event_bus=event_bus,
     )
     graph_executor = GraphExecutor(
-        CapabilityExecutionAdapter(tool_registry.ability_registry),
+        CapabilityExecutionAdapter(
+            tool_registry.ability_registry,
+            handlers=plugin_registry.execution_handlers(),
+        ),
         event_bus=event_bus,
         execution_memory=execution_memory_service,
         artifact_manager=ArtifactManager(artifact_repository),
@@ -249,6 +277,7 @@ def main():
             memory_manager=memory_manager,
             diagnostics_collector=diagnostics_collector,
             ability_registry=tool_registry.ability_registry,
+            plugin_registry=plugin_registry,
             runtime_service=runtime_service,
             artifact_repository=artifact_repository,
             projection_repository=projection_repository,

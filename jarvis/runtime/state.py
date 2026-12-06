@@ -10,6 +10,7 @@ class RuntimeState(str, Enum):
     PLANNING = "Planning"
     EXECUTING = "Executing"
     WAITING_PERMISSION = "WaitingPermission"
+    WAITING_FOR_CLARIFICATION = "WaitingForClarification"
     VERIFYING = "Verifying"
     SPEAKING = "Speaking"
     COMPLETED = "Completed"

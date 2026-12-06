@@ -216,6 +216,8 @@ class TestGoogleCalendarProvider(unittest.TestCase):
         )
 
         self.assertTrue(result.success)
+        self.assertTrue(result.verified)
+        self.assertTrue(result.event_id)
         self.assertEqual(result.provider, "google")
         self.assertEqual(result.events[0].title, "우수 만나기")
         self.assertEqual(result.events[0].time, "15:00")

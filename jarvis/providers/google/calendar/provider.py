@@ -133,6 +133,8 @@ class GoogleCalendarProvider:
                 count=1,
                 provider=self.provider_name,
                 date=event.date,
+                verified=True,
+                event_id=event.id,
                 message=verified_write_message("create", event),
                 execution_time_ms=elapsed_ms(started),
             )
@@ -179,6 +181,8 @@ class GoogleCalendarProvider:
                 count=1,
                 provider=self.provider_name,
                 date=event.date,
+                verified=True,
+                event_id=event.id,
                 message=verified_write_message("update", event),
                 execution_time_ms=elapsed_ms(started),
             )
@@ -215,6 +219,8 @@ class GoogleCalendarProvider:
                         count=0,
                         provider=self.provider_name,
                         date=getattr(query, "date", ""),
+                        verified=True,
+                        event_id=event_id,
                         message="일정을 삭제했습니다.",
                         execution_time_ms=elapsed_ms(started),
                     )
@@ -232,6 +238,8 @@ class GoogleCalendarProvider:
                 count=1,
                 provider=self.provider_name,
                 date=getattr(query, "date", ""),
+                verified=True,
+                event_id=event_id,
                 message="일정을 삭제했습니다.",
                 execution_time_ms=elapsed_ms(started),
             )

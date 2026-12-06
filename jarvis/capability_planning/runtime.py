@@ -17,16 +17,22 @@ from jarvis.capability_planning.models import (
 from jarvis.capability_planning.validation import CapabilityPlanValidator
 from jarvis.debug_trace import trace_event
 from jarvis.goals import GoalParser
+from jarvis.input_resolution import (
+    InputResolutionEngine,
+    InputResolutionStatus,
+    ResolutionRequest,
+)
 
 
 @dataclass(frozen=True)
 class NativePlanningOutcome:
     request_route: str
-    result: PlannerResult
+    result: PlannerResult | None
     execution_plan_snapshot: ExecutionPlanSnapshot | None = None
     validation_report: object = None
     execution_result: object = None
     goal_specification: object = None
+    input_resolution: object = None
 
 
 class NativePlanningCoordinator:
@@ -42,6 +48,7 @@ class NativePlanningCoordinator:
         native_execution_enabled=False,
         graph_executor=None,
         memory_assistant=None,
+        input_resolution_engine=None,
     ):
         self.capability_snapshot = capability_snapshot
         self.planner = planner
@@ -50,6 +57,7 @@ class NativePlanningCoordinator:
         self.native_execution_enabled = bool(native_execution_enabled)
         self.graph_executor = graph_executor
         self.memory_assistant = memory_assistant
+        self.input_resolution_engine = input_resolution_engine or InputResolutionEngine()
         self.execution_snapshot_factory = ExecutionPlanSnapshotFactory(
             getattr(planner, "validator", None)
             or CapabilityPlanValidator()
@@ -63,17 +71,64 @@ class NativePlanningCoordinator:
         conversation_id="default",
         session_id="default",
         turn_id="",
+        required_fields=(),
+        write_action=False,
+        field_candidates=None,
+        transcript_confidence=1.0,
+        critical_transcript_fields=(),
     ):
         runtime_started = perf_counter()
-        parsed = self.goal_parser.parse(
-            text,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            session_id=session_id,
-            turn_id=turn_id,
-            user_preferences=self.user_preferences,
-        )
+        pending = self.input_resolution_engine.store.get(session_id)
+        resumed = self.input_resolution_engine.resume(session_id, text, turn_id=turn_id) if pending else None
+        if resumed is not None and resumed.state.value == "WAITING_FOR_CLARIFICATION":
+            return NativePlanningOutcome(
+                "needs_clarification", None, goal_specification=resumed.goal,
+                input_resolution=resumed.resolution,
+            )
+        if resumed is not None:
+            parsed = type("ResumedGoal", (), {
+                "goal": resumed.goal,
+                "route": "goal_oriented",
+                "routing_reasons": frozenset({"pause_or_resume"}),
+            })()
+        else:
+            parsed = self.goal_parser.parse(
+                text,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                session_id=session_id,
+                turn_id=turn_id,
+                user_preferences=self.user_preferences,
+            )
         goal_routing_ms = (perf_counter() - runtime_started) * 1000
+        if not required_fields:
+            required_fields, inferred_write = infer_resolution_requirements(text, parsed.goal)
+            write_action = bool(write_action or inferred_write)
+        resolution = (
+            resumed.resolution if resumed is not None else self.input_resolution_engine.resolve(
+                ResolutionRequest(
+                    goal=parsed.goal,
+                    session_id=session_id,
+                    required_fields=tuple(required_fields),
+                    write_action=bool(write_action),
+                    field_candidates=dict(field_candidates or {}),
+                    transcript_confidence=float(transcript_confidence),
+                    critical_transcript_fields=tuple(critical_transcript_fields),
+                )
+            )
+        )
+        if resolution.status != InputResolutionStatus.RESOLVED:
+            trace_event(
+                "runtime.native_planner.blocked_by_input_resolution",
+                goalId=parsed.goal.goal_id, sessionId=session_id,
+                resolutionStatus=resolution.status.value,
+                resolutionReason=resolution.reason.value if resolution.reason else "",
+                field=resolution.field,
+            )
+            return NativePlanningOutcome(
+                "needs_clarification" if resolution.status == InputResolutionStatus.NEEDS_CLARIFICATION else "input_rejected",
+                None, goal_specification=parsed.goal, input_resolution=resolution,
+            )
         native_reasons = {
             "conditional_branch",
             "multiple_capabilities",
@@ -93,6 +148,7 @@ class NativePlanningCoordinator:
                 native_execution_enabled=self.native_execution_enabled,
             )
             return None
+
 
         trace_event(
             "runtime.goal_router.routed",
@@ -339,4 +395,24 @@ class NativePlanningCoordinator:
             validation_report,
             execution_result,
             parsed.goal,
+            resolution,
         )
+
+
+def infer_resolution_requirements(text, goal):
+    """Conservative deterministic requirements for high-risk common requests."""
+    normalized = str(text or "").strip().casefold()
+    mutation = any(token in normalized for token in ("취소", "삭제", "보내", "변경", "수정", "메일"))
+    fields = []
+    vague_mail = normalized in {"메일 보내줘", "메일 보내", "메일을 보내줘"}
+    named_send = normalized.endswith("한테 보내") or normalized.endswith("에게 보내")
+    if vague_mail or named_send:
+        if not any(name in goal.context.slots for name in ("recipient", "recipients")):
+            fields.append("recipient")
+        if vague_mail and not any(name in goal.context.slots for name in ("content", "body", "message")):
+            fields.append("content")
+    if any(token in normalized for token in ("그 일정", "그거 취소", "그거 삭제")):
+        fields.append("target_event")
+    if "다음 주 금요일" in normalized and mutation and "date" not in goal.context.slots:
+        fields.append("date")
+    return tuple(dict.fromkeys(fields)), mutation

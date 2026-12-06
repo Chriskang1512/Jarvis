@@ -1,0 +1,1 @@
+{"id":"jarvis.plugin.broken","name":"Broken Plugin","version":"1.0.0","apiVersion":"1","entryPoint":"plugin.py","capabilities":[{"id":"test.broken.read","permissionRequirement":"safe","readOnly":true,"discoveryTerms":["broken plugin"]}],"permissions":[],"providers":[],"description":"Failure isolation test","author":"Jarvis Tests"}

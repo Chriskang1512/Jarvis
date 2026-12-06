@@ -1,5 +1,10 @@
 # Jarvis Roadmap
 
+> Historical milestone plan. For the current v1.6 implementation status,
+> release gates, and user-approved next-work order, see
+> [Project Blueprint and Progress](docs/v1.6-development-baseline.md).
+> The checklist below has not yet been rewritten as ROADMAP 2.0.
+
 ## v1 Product Milestones
 
 - [x] v1.0 Agent Core
@@ -18,6 +23,8 @@
 - [ ] v1.4 Plugin and Ability SDK
 - [ ] v1.5 Work-style Agent
 - [ ] v1.6 GUI
+  - [x] Sprint 1 Unified Input Resolution Engine
+  - [x] Sprint 2 SDK / Plugin Platform
 - [ ] v1.7 Mobile
 
 ## Internal Milestone - Jarvis Core v1 Complete

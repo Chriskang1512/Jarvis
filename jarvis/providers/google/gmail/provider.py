@@ -45,6 +45,17 @@ class GoogleMailProvider:
         """List recent Gmail messages."""
         return self.search_messages(query)
 
+    def get_profile_email(self):
+        """Resolve the authenticated mailbox without logging its address."""
+        try:
+            service = self.gmail_client()
+            profile = self.execute_google_request(
+                lambda: service.users().getProfile(userId="me")
+            )
+            return str((profile or {}).get("emailAddress", "") or "").strip()
+        except Exception:
+            return ""
+
     def search_messages(self, query):
         """Search Gmail messages and hydrate compact metadata."""
         started = perf_counter()

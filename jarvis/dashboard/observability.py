@@ -120,6 +120,24 @@ class ObservabilityHub:
             "wake": 0,
             "planner": 0,
             "ability": 0,
+            "clarifications": 0,
+        }
+        self.input_resolution = {
+            "status": "RESOLVED", "reason": "", "field": "",
+            "candidateCount": 0, "confidence": 1.0, "goalId": "", "sessionId": "",
+            "clarificationCount": 0, "clarificationSuccessCount": 0,
+            "repeatedClarificationCount": 0, "ambiguousEntityCount": 0,
+            "missingInputCount": 0, "lowConfidenceSttCount": 0,
+            "abandonedClarificationCount": 0, "resolutionLatencyMs": 0.0,
+        }
+        self.plugin_runtime = {"plugins": {}, "installed": 0, "enabled": 0, "disabled": 0, "failed": 0, "incompatible": 0}
+        self.fallback_grounding = {
+            "classification": "", "groundingRequired": False,
+            "groundingAvailable": False, "entityVerified": False,
+            "responseMode": "", "fallbackCount": 0,
+            "factualGroundingRequiredCount": 0, "groundedFallbackCount": 0,
+            "ungroundedFallbackBlockCount": 0, "entityVerificationFailureCount": 0,
+            "memoryOnlyGroundingAttemptCount": 0, "safeUnknownResponseCount": 0,
         }
         self.runtime = {
             "status": "ONLINE",
@@ -198,6 +216,9 @@ class ObservabilityHub:
                 self._apply_task_event(observation)
                 self._apply_task_graph_validation(observation)
                 self._apply_ability_latency(observation)
+                self._apply_input_resolution(observation)
+                self._apply_plugin_runtime(observation)
+                self._apply_fallback_grounding(observation)
             subscribers = tuple(self._subscribers)
             runtime = _json_value(self.runtime)
         message = {
@@ -257,7 +278,97 @@ class ObservabilityHub:
                 "task_graph_validations": dict(self.task_graph_validations),
                 "metrics": dict(self.metrics),
                 "ability_metrics": dict(self.ability_metrics),
+                "input_resolution": dict(self.input_resolution),
+                "plugin_runtime": _json_value(self.plugin_runtime),
+                "fallback_grounding": dict(self.fallback_grounding),
             }
+
+    def _apply_fallback_grounding(self, observation):
+        name = observation["type"].lower()
+        if not name.startswith("runtime.fallback."):
+            return
+        payload = observation["payload"]
+        current = self.fallback_grounding
+        if name.endswith("fallback_classified"):
+            current["classification"] = str(payload.get("classification", ""))
+            current["fallbackCount"] += 1
+            if current["classification"] == "FACTUAL_GROUNDING_REQUIRED":
+                current["factualGroundingRequiredCount"] += 1
+        elif name.endswith("grounding_source_missing"):
+            if not payload.get("entityVerified", False):
+                current["entityVerificationFailureCount"] += 1
+            if payload.get("memoryOnlyAttempt", False):
+                current["memoryOnlyGroundingAttemptCount"] += 1
+        elif name.endswith("ungrounded_response_blocked"):
+            current["ungroundedFallbackBlockCount"] += 1
+        elif name.endswith("grounded_response_generated"):
+            current["groundedFallbackCount"] += 1
+        elif name.endswith("fallback_response_completed"):
+            for key in ("classification", "groundingRequired", "groundingAvailable", "entityVerified", "responseMode"):
+                if key in payload:
+                    current[key] = payload[key]
+            if payload.get("responseMode") == "SAFE_UNKNOWN":
+                current["safeUnknownResponseCount"] += 1
+
+    def _apply_plugin_runtime(self, observation):
+        name = observation["type"].lower()
+        if not name.startswith("runtime.plugin."):
+            return
+        payload = observation["payload"]
+        plugin_id = str(payload.get("pluginId", ""))
+        if not plugin_id:
+            return
+        current = dict(self.plugin_runtime["plugins"].get(plugin_id, {}))
+        current.update({
+            "id": plugin_id, "status": str(payload.get("status", current.get("status", "DISCOVERED"))),
+            "lastEvent": observation["type"], "updatedAt": observation["timestamp"],
+        })
+        if payload.get("capabilityId"):
+            capabilities = set(current.get("capabilities", ()))
+            if name.endswith("capability_unregistered"):
+                capabilities.discard(str(payload["capabilityId"]))
+            else:
+                capabilities.add(str(payload["capabilityId"]))
+            current["capabilities"] = sorted(capabilities)
+        self.plugin_runtime["plugins"][plugin_id] = current
+        statuses = [str(item.get("status", "")).lower() for item in self.plugin_runtime["plugins"].values()]
+        self.plugin_runtime.update({
+            "installed": len(statuses), "enabled": statuses.count("enabled"),
+            "disabled": statuses.count("disabled"), "failed": statuses.count("failed"),
+            "incompatible": statuses.count("incompatible"),
+        })
+
+    def _apply_input_resolution(self, observation):
+        name = observation["type"].lower()
+        if not name.startswith("runtime.input_resolution."):
+            return
+        payload = observation["payload"]
+        current = self.input_resolution
+        for source, target in (
+            ("status", "status"), ("reason", "reason"), ("field", "field"),
+            ("candidateCount", "candidateCount"), ("confidence", "confidence"),
+            ("goalId", "goalId"), ("sessionId", "sessionId"),
+        ):
+            if source in payload:
+                current[target] = payload[source]
+        if name.endswith("clarification_requested"):
+            current["clarificationCount"] += 1
+            self.metrics["clarifications"] += 1
+            if payload.get("repeated"):
+                current["repeatedClarificationCount"] += 1
+        elif name.endswith("goal_resumed"):
+            current["clarificationSuccessCount"] += 1
+        elif name.endswith("resolution_completed"):
+            current["resolutionLatencyMs"] = float(payload.get("resolutionLatencyMs", 0.0) or 0.0)
+        elif name.endswith("clarification_abandoned"):
+            current["abandonedClarificationCount"] += 1
+        reason = str(payload.get("reason", ""))
+        if name.endswith("ambiguity_detected") and reason == "AmbiguousEntity":
+            current["ambiguousEntityCount"] += 1
+        if name.endswith("ambiguity_detected") and reason == "MissingInput":
+            current["missingInputCount"] += 1
+        if name.endswith("ambiguity_detected") and reason == "LowConfidenceTranscript":
+            current["lowConfidenceSttCount"] += 1
 
     def _apply_runtime(self, observation):
         name = observation["type"].lower()

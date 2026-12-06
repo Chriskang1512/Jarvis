@@ -1,0 +1,1 @@
+{"id":"jarvis.plugin.incompatible","name":"Incompatible Plugin","version":"1.0.0","apiVersion":"99","entryPoint":"plugin.py","capabilities":[],"permissions":[],"providers":[],"description":"Compatibility test","author":"Jarvis Tests"}

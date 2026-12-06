@@ -52,7 +52,8 @@ class TestDashboardRuntimeProjection(unittest.TestCase):
     def test_runtime_state_contract_is_shared_and_complete(self):
         expected = {
             "IDLE", "LISTENING", "THINKING", "PLANNING", "EXECUTING",
-            "WAITING_PERMISSION", "VERIFYING", "SPEAKING", "COMPLETED", "FAILED",
+            "WAITING_PERMISSION", "WAITING_FOR_CLARIFICATION", "VERIFYING",
+            "SPEAKING", "COMPLETED", "FAILED",
         }
         self.assertEqual(expected, {item.name for item in RuntimeState})
 

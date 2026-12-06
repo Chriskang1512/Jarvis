@@ -300,12 +300,12 @@ class TestAbilities(unittest.TestCase):
         self.assertEqual(result.tool_name, "calendar")
         self.assertIn("오늘 일정은 2건입니다", result.response)
 
-    def test_default_registry_registers_calendar_ability(self):
-        """Check Calendar is discoverable from the default ToolRegistry."""
+    def test_default_registry_does_not_own_extracted_calendar_ability(self):
+        """Check Google Calendar is supplied only by the production Plugin."""
         registry = create_default_tool_registry()
 
-        self.assertTrue(registry.exists("calendar"))
-        self.assertIn("calendar", registry.get("calendar").metadata.aliases)
+        self.assertFalse(registry.exists("calendar"))
+        self.assertIsNone(registry.ability_registry.get_operation("calendar.search_events"))
 
     def test_weather_metadata_contains_required_manifest_fields(self):
         """Check Weather exposes the minimum Ability manifest."""

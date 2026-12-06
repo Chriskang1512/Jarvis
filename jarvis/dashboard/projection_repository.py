@@ -8,6 +8,10 @@ from pathlib import Path
 import sqlite3
 from threading import RLock
 from typing import Protocol
+from dataclasses import replace
+from datetime import datetime, timezone
+
+from jarvis.runtime.state import RuntimeState
 
 from .projection_serialization import session_from_dict, session_to_dict
 
@@ -22,6 +26,7 @@ class DashboardProjectionRepository(Protocol):
     def save_snapshot(self, sequence, sessions): ...
     def latest_snapshot(self): ...
     def reset_sessions(self): ...
+    def recover_orphaned_sessions(self, reason="runtime_restart_without_terminal_event"): ...
 
 
 class InMemoryDashboardProjectionRepository:
@@ -44,7 +49,7 @@ class InMemoryDashboardProjectionRepository:
         with self._lock:
             return tuple(
                 item for item in self.sessions.values()
-                if item.status not in {"Completed", "Failed", "Cancelled"}
+                if item.status not in {"Completed", "Failed", "Cancelled", "Interrupted"}
             )
 
     def recent_sessions(self, limit=20):
@@ -72,6 +77,40 @@ class InMemoryDashboardProjectionRepository:
     def reset_sessions(self):
         with self._lock:
             self.sessions.clear()
+
+    def recover_orphaned_sessions(self, reason="runtime_restart_without_terminal_event"):
+        """Mark persisted non-terminal sessions as interrupted on Runtime startup."""
+        recovered_at = datetime.now(timezone.utc)
+        recovered = []
+        with self._lock:
+            active = tuple(
+                item for item in self.sessions.values()
+                if item.status not in {"Completed", "Failed", "Cancelled", "Interrupted"}
+            )
+            for session in active:
+                nodes = {
+                    key: replace(
+                        node,
+                        status="Interrupted" if node.status in {"Running", "Ready", "Pending", "Retrying"} else node.status,
+                        finished_at=recovered_at if node.status in {"Running", "Ready", "Pending", "Retrying"} else node.finished_at,
+                    )
+                    for key, node in session.nodes.items()
+                }
+                interrupted = replace(
+                    session,
+                    status="Interrupted",
+                    completed_at=recovered_at,
+                    planner_status="Interrupted" if session.planner_status == "Running" else session.planner_status,
+                    execution_status="Interrupted",
+                    waiting_permission=False,
+                    current_node="",
+                    current_runtime_state=RuntimeState.FAILED,
+                    nodes=nodes,
+                    terminal_reason=str(reason),
+                )
+                self.sessions[session.session_id] = interrupted
+                recovered.append(interrupted)
+        return tuple(recovered)
 
 
 class SQLiteDashboardProjectionRepository(InMemoryDashboardProjectionRepository):
@@ -160,3 +199,20 @@ class SQLiteDashboardProjectionRepository(InMemoryDashboardProjectionRepository)
         super().reset_sessions()
         with self.connection() as connection:
             connection.execute("DELETE FROM dashboard_projection_sessions")
+
+    def recover_orphaned_sessions(self, reason="runtime_restart_without_terminal_event"):
+        recovered = super().recover_orphaned_sessions(reason)
+        if not recovered:
+            return recovered
+        with self.connection() as connection:
+            for session in recovered:
+                connection.execute(
+                    "INSERT OR REPLACE INTO dashboard_projection_sessions VALUES(?,?,?,?)",
+                    (
+                        session.session_id,
+                        session.status,
+                        session.started_at.isoformat(),
+                        json.dumps(session_to_dict(session), ensure_ascii=False, sort_keys=True),
+                    ),
+                )
+        return recovered

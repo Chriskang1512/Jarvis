@@ -165,6 +165,12 @@ class MailAbility:
     def resolve_recipient(self, query):
         """Resolve direct email first, then an exact Google Contact."""
         recipient = str(query.recipient or "").strip()
+        if recipient == "__SELF__":
+            resolver = getattr(self.provider, "get_profile_email", None)
+            address = str(resolver() if callable(resolver) else "").strip()
+            if not is_valid_email(address):
+                return query, mail_error(query.action, "RECIPIENT_NOT_FOUND")
+            return replace(query, recipient=address, recipient_name="내 메일", to=(address,)), None
         if is_valid_email(recipient):
             return replace(query, to=(recipient,)), None
 

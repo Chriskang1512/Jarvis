@@ -1,5 +1,7 @@
 import os
 import sys
+from dataclasses import asdict
+from pathlib import Path
 
 from jarvis.commands import CommandDispatcher, create_default_registry
 from jarvis.capabilities import CapabilityLoader
@@ -14,7 +16,8 @@ from jarvis.input import InputManager, KeyboardInputProvider
 from jarvis.memory import ConversationContext, MemoryService, MockMemoryProvider
 from jarvis.memory_store import JsonMemoryStore, MemoryManager
 from jarvis.permissions import PermissionLayer
-from jarvis.plugins import PluginLoader
+from jarvis.plugins import PluginLoader, production_plugin_security_policy
+from jarvis.plugins.sdk import HttpFacade, SecretFacade, read_plugin_env
 from jarvis.tools import ToolDispatcher, create_default_tool_registry
 
 
@@ -46,7 +49,29 @@ def main():
         memory_service=memory_service,
         memory_manager=memory_manager,
     )
-    plugin_loader = PluginLoader(diagnostics_collector=diagnostics_collector)
+    plugin_loader = PluginLoader(
+        (Path(__file__).resolve().parent / "plugins" / "installed",),
+        ability_registry=tool_registry.ability_registry,
+        event_bus=event_bus,
+        settings={
+            **asdict(config),
+            "automation": {"n8n": {
+                "base_url": read_plugin_env("N8N_BASE_URL", ""),
+                "workflows_json": read_plugin_env("N8N_WORKFLOWS_JSON", "[]"),
+                "timeout_seconds": float(read_plugin_env("N8N_TIMEOUT_SECONDS", "30")),
+            }},
+        },
+        http=HttpFacade(),
+        secrets=SecretFacade({
+            "jarvis.plugin.automation": {
+                "api_key": read_plugin_env("N8N_API_KEY", ""),
+                "webhook_secret": read_plugin_env("N8N_WEBHOOK_SECRET", ""),
+            }
+        }),
+        diagnostics_collector=diagnostics_collector,
+        security_policy=production_plugin_security_policy(event_bus=event_bus),
+        include_builtins=False,
+    )
     plugin_registry = plugin_loader.load()
     plugin_loader.register_plugin_tools(plugin_registry, tool_registry)
     capability_loader = CapabilityLoader(
@@ -134,4 +159,7 @@ def configure_console_encoding():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "plugin":
+        from jarvis.plugin_cli import run as run_plugin_cli
+        raise SystemExit(run_plugin_cli(sys.argv[2:]))
     main()

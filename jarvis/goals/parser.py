@@ -344,6 +344,7 @@ def detect_mentioned_capabilities(text):
         ("contacts", ("연락처", "이메일 주소")),
         ("mail", ("메일 보내", "이메일 보내", "메일로 알려")),
         ("reminder", ("알림", "리마인드", "챙기라고")),
+        ("automation", ("자동화", "워크플로우", "workflow")),
     ):
         if any(term in text for term in terms):
             found.add(capability)
@@ -378,6 +379,9 @@ def contains_mutation(text):
             "취소해",
             "만들어",
         )
+    ) or (
+        any(token in text.casefold() for token in ("자동화", "워크플로우", "workflow"))
+        and any(token in text.casefold() for token in ("실행", "돌려", "run"))
     )
 
 

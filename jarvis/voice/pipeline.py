@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 import re
 import unicodedata
 from contextlib import nullcontext
@@ -50,7 +50,9 @@ from jarvis.voice.conversation import CONVERSATION_LISTENING, CONVERSATION_SPEAK
 from jarvis.voice.conversation import CONVERSATION_THINKING, create_conversation_session
 from jarvis.voice.semantic import SemanticTranscriptContext, SemanticTranscriptNormalizer
 from jarvis.voice.text_normalizer import normalize_tts_text
-from jarvis.voice.user_vocabulary import format_corrections, normalize_stt_text
+from jarvis.voice.user_vocabulary import (
+    confirmation_no_aliases, confirmation_yes_aliases, format_corrections, normalize_stt_text,
+)
 from jarvis.privacy import redact_sensitive_text
 from jarvis.input import InputManager, InputModality, InputSource, InputType
 
@@ -321,9 +323,7 @@ class VoicePipeline:
                 llm_start = perf_counter()
                 self.publish_pipeline(llm="started", current_stage="llm")
                 self.log_event("LLM started")
-                reply = self.chat_service.generate_reply(
-                    self.language_aware_prompt(user_message)
-                )
+                reply = self.generate_conversational_fallback(user_message)
                 llm_latency = perf_counter() - llm_start
                 self.logger.info("llm.finished")
                 self.publish_pipeline(llm="finished", current_stage="tts")
@@ -578,9 +578,7 @@ class VoicePipeline:
                 llm_start = perf_counter()
                 self.publish_pipeline(llm="started", current_stage="llm")
                 self.log_event("LLM started")
-                reply = self.chat_service.generate_reply(
-                    self.language_aware_prompt(user_message)
-                )
+                reply = self.generate_conversational_fallback(user_message)
                 llm_latency = perf_counter() - llm_start
                 self.logger.info("llm.finished")
                 self.publish_pipeline(llm="finished", current_stage="tts")
@@ -836,6 +834,32 @@ class VoicePipeline:
         if outcome is None:
             return None
 
+        if outcome.result is None:
+            resolution = outcome.input_resolution
+            if resolution.status.value == "NEEDS_CLARIFICATION":
+                return RuntimeResult(
+                    handled=True,
+                    response=resolution.suggested_question,
+                    success=False,
+                    error="input_needs_clarification",
+                    status="waiting_for_clarification",
+                    fallback_used=False,
+                    pending_clarification={
+                        "kind": "input_resolution",
+                        "goal_id": resolution.goal_id,
+                        "session_id": resolution.session_id,
+                        "field": resolution.field,
+                        "question": resolution.suggested_question,
+                    },
+                )
+            return RuntimeResult(
+                handled=True,
+                response="요청을 안전하게 해석할 수 없습니다.",
+                success=False,
+                error=f"input_resolution_{resolution.status.value.lower()}",
+                fallback_used=False,
+            )
+
         result = outcome.result
         status = result.status.value
         if status == "Planned":
@@ -951,10 +975,11 @@ class VoicePipeline:
                             "question": permission_question,
                         },
                     )
-                primary = next(
-                    iter(execution.graph_outputs.values()), ""
+                response = native_execution_response(
+                    graph,
+                    execution,
+                    getattr(self.language_context, "response_language", "ko"),
                 )
-                response = str(primary or "").strip()
                 if not response:
                     response = native_execution_failure_response(
                         execution.error,
@@ -1266,6 +1291,16 @@ class VoicePipeline:
             f"User request:\n{user_message}"
         )
 
+    def generate_conversational_fallback(self, user_message):
+        """Use the grounding-aware fallback while preserving legacy test providers."""
+        grounded = getattr(self.chat_service, "generate_fallback_reply", None)
+        if callable(grounded):
+            return grounded(
+                user_message,
+                prompt_message=self.language_aware_prompt(user_message),
+            )
+        return self.chat_service.generate_reply(self.language_aware_prompt(user_message))
+
     def ensure_response_language(self, reply, source="response"):
         """Translate a tool or fallback response when it violates turn policy."""
         text = str(reply or "")
@@ -1538,6 +1573,15 @@ class VoicePipeline:
         else:
             raw_text = self.stt_provider.listen()
 
+        # A pending decision must see what the speaker said, including mixed negation.
+        session = self.conversation_session
+        if confirmation or (session is not None and (
+            self.has_pending_action() or self.has_calendar_conversation_task()
+            or session.get_pending_clarification() is not None
+            or session.follow_up_state == FOLLOW_UP_PERMISSION
+        )):
+            return str(raw_text or "").strip()
+
         normalization = normalize_stt_text(raw_text)
         trace_event(
             "voice.stt.normalized",
@@ -1606,6 +1650,7 @@ class VoicePipeline:
             return True
         pending = session.get_pending_clarification()
         if pending is not None and pending.get("kind") in {
+            "input_resolution",
             "native_goal_missing_input",
             "native_graph_permission",
         }:
@@ -1713,6 +1758,16 @@ class VoicePipeline:
 
         if pending is None:
             return None
+
+        if pending.get("kind", "") == "input_resolution":
+            self.conversation_session.clear_pending_clarification()
+            result = self.try_native_goal_planning(str(user_message or "").strip())
+            if result is None:
+                return "선택 내용을 기존 목표에 반영하지 못했습니다."
+            self.remember_pending_clarification(result, str(user_message or ""))
+            self.remember_runtime_task(result)
+            self.remember_pending_action(result)
+            return result.response
 
         if pending.get("kind", "") == "contact_ambiguous":
             return self.try_contact_ambiguous_clarification_reply(pending, user_message)
@@ -1872,8 +1927,9 @@ class VoicePipeline:
                 return "사용자 요청에 따라 실행을 취소했습니다."
             if execution.error:
                 return f"Native Graph 실행 복구에 실패했습니다: {execution.error}"
-            return str(
-                next(iter(execution.graph_outputs.values()), "완료했습니다.")
+            return native_execution_response(
+                pending.get("graph"), execution,
+                getattr(self.language_context, "response_language", "ko"),
             )
 
         if pending.get("kind", "") == "native_graph_permission":
@@ -1984,7 +2040,11 @@ class VoicePipeline:
             self.conversation_session.clear_pending_clarification()
             if execution.error:
                 return f"Native Graph 실행에 실패했습니다: {execution.error}"
-            return str(next(iter(execution.graph_outputs.values()), "완료했습니다."))
+            return native_execution_response(
+                graph,
+                execution,
+                getattr(self.language_context, "response_language", "ko"),
+            )
 
         if pending.get("kind", "") != "reminder_time":
             return None
@@ -3004,6 +3064,50 @@ def native_permission_question(graph):
             "않습니다. 일정을 등록할까요?"
         )
     return "외부 변경을 계속하려면 사용자 확인이 필요합니다."
+
+
+def native_execution_response(graph, execution, language="ko"):
+    """Return a concise user response while preserving structured execution data."""
+    primary = next(iter(getattr(execution, "graph_outputs", {}).values()), "")
+    automation_node = next(
+        (
+            node for node in getattr(graph, "nodes", ())
+            if getattr(node, "capability_id", "") == "automation.workflow.run"
+        ),
+        None,
+    )
+    if automation_node is None:
+        return str(primary or "완료했습니다.")
+
+    result = primary if isinstance(primary, dict) else {}
+    execution_id = str(result.get("execution_id", "") or "").strip()
+    status = result.get("status")
+    verified = (
+        not getattr(execution, "error", "")
+        and bool(execution_id)
+        and getattr(status, "value", status) == "SUCCESS"
+        and result.get("verified") is True
+    )
+    binding = getattr(automation_node, "inputs", {}).get("workflow_name")
+    workflow_name = str(getattr(binding, "value", "") or "").strip()
+    language = str(language or "ko").lower()
+    if language.startswith("en"):
+        label = workflow_name or "the requested automation"
+        suffix = f" Execution ID: {execution_id}." if execution_id else ""
+        if not verified:
+            return f"Couldn't verify that {label} completed successfully.{suffix}"
+        return f"Ran {label}.{suffix} The result was verified."
+    if language.startswith("ja"):
+        label = workflow_name or "リクエストされた自動化"
+        suffix = f" 実行 ID は {execution_id} です。" if execution_id else ""
+        if not verified:
+            return f"{label}が正常に完了したことを確認できませんでした。{suffix}"
+        return f"{label}を実行しました。{suffix}結果の検証も完了しました。"
+    label = workflow_name or "요청한 자동화"
+    suffix = f" n8n 실행 ID는 {execution_id}입니다." if execution_id else ""
+    if not verified:
+        return f"{label}: 정상 완료를 확인하지 못했습니다.{suffix}"
+    return f"{label}를 실행했습니다.{suffix} 결과 검증도 완료했습니다."
 
 
 def native_invitation_question(graph):
@@ -4199,63 +4303,6 @@ def confirmation_text_matches(text, aliases):
             return True
 
     return False
-
-
-def confirmation_yes_aliases():
-    """Return affirmative confirmation aliases."""
-    return [
-        "\uc751",
-        "\uc6c5",
-        "\uc74c",
-        "\uc5b4",
-        "\uc5c9",
-        "\uc751\uc751",
-        "\ub124",
-        "\ub125",
-        "\ub135",
-        "\uc608",
-        "\uc608\uc2a4",
-        "\uc88b\uc544",
-        "\uadf8\ub798",
-        "\uadf8\ub7fc",
-        "\ub9de\uc544",
-        "\ud574",
-        "\ud574\uc918",
-        "\ub4f1\ub85d\ud574",
-        "\ub4f1\ub85d\ud574 \uc918",
-        "\uc751 \ub4f1\ub85d\ud574",
-        "\uc751 \ub4f1\ub85d\ud574 \uc918",
-        "\uc0ad\uc81c\ud574",
-        "\uc0ad\uc81c\ud574 \uc918",
-        "\uc751 \uc0ad\uc81c\ud574",
-        "\uc751 \uc0ad\uc81c\ud574 \uc918",
-        "\uc218\uc815\ud574",
-        "\uc218\uc815\ud574 \uc918",
-        "\uc751 \uc218\uc815\ud574",
-        "\uc751 \uc218\uc815\ud574 \uc918",
-        "\uc9c4\ud589\ud574",
-        "\ud655\uc778",
-        "\uc2b9\uc778",
-        "gronn",
-        "gron",
-        "grown",
-        "green",
-        "\u55ef",
-        "\u55ef\u55ef",
-    ]
-
-
-def confirmation_no_aliases():
-    """Return negative confirmation aliases."""
-    return [
-        "\uc544\ub2c8",
-        "\uc544\ub2c8\uc57c",
-        "\ucde8\uc18c",
-        "\ud558\uc9c0\ub9c8",
-        "\uc548 \ud574",
-        "\ub410\uc5b4",
-        "\ubcf4\ub958",
-    ]
 
 
 def normalize_confirmation_text(message):

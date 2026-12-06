@@ -18,24 +18,20 @@ class SafeRuntimeAnalyticsHandler:
         lowered = name.lower()
         if lowered.startswith("runtime.memory."):
             payload = dict(getattr(event, "payload", {}) or {})
-            occurred_at = getattr(event, "occurred_at", None) or getattr(event, "timestamp", None)
-            if isinstance(occurred_at, str):
-                occurred_at = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+            occurred_at = event_occurred_at(event)
             try:
                 return self.aggregator.record_memory_lifecycle(
-                    name, payload, occurred_at=occurred_at or datetime.now(timezone.utc)
+                    name, payload, occurred_at=occurred_at
                 )
             except Exception as error:
                 self.aggregator.record_failure(error)
                 return None
         if lowered.startswith("runtime.planning.memory_"):
             payload = dict(getattr(event, "payload", {}) or {})
-            occurred_at = getattr(event, "occurred_at", None) or getattr(event, "timestamp", None)
-            if isinstance(occurred_at, str):
-                occurred_at = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+            occurred_at = event_occurred_at(event)
             try:
                 return self.aggregator.record_memory_assist(
-                    name, payload, occurred_at=occurred_at or datetime.now(timezone.utc)
+                    name, payload, occurred_at=occurred_at
                 )
             except Exception as error:
                 self.aggregator.record_failure(error)
@@ -48,16 +44,24 @@ class SafeRuntimeAnalyticsHandler:
             summary = legacy_execution_summary(payload).to_dict()
         if not summary:
             return None
-        occurred_at = getattr(event, "occurred_at", None) or getattr(event, "timestamp", None)
-        if isinstance(occurred_at, str):
-            occurred_at = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+        occurred_at = event_occurred_at(event)
         try:
-            return self.aggregator.record(summary, occurred_at=occurred_at or datetime.now(timezone.utc))
+            return self.aggregator.record(summary, occurred_at=occurred_at)
         except Exception as error:
             self.aggregator.record_failure(error)
             if self.on_failure:
                 self.on_failure(type(error).__name__)
             return None
+
+
+def event_occurred_at(event):
+    """Interpret legacy timezone-free EventBus timestamps as local wall time."""
+    occurred_at = getattr(event, "occurred_at", None) or getattr(event, "timestamp", None)
+    if isinstance(occurred_at, str):
+        occurred_at = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+    if not isinstance(occurred_at, datetime):
+        return datetime.now(timezone.utc)
+    return occurred_at.astimezone() if occurred_at.tzinfo is None else occurred_at
 
 
 def legacy_execution_summary(payload):

@@ -16,12 +16,13 @@ from .projection_models import (
 )
 
 
-TERMINAL = {"Completed", "Failed", "Cancelled"}
+TERMINAL = {"Completed", "Failed", "Cancelled", "Interrupted"}
 
 
 class DashboardProjectionEngine:
     def __init__(self, repository, *, snapshot_interval=100, runtime_version="v1.5"):
         self.repository = repository
+        self.recovered_orphan_count = 0
         self.snapshot_interval = max(1, int(snapshot_interval))
         self.runtime_version = runtime_version
         self.current_runtime_state = RuntimeState.IDLE
@@ -53,6 +54,16 @@ class DashboardProjectionEngine:
         }
         if lag:
             self.rebuild()
+        self.recovered_orphan_count = len(
+            repository.recover_orphaned_sessions(
+                "runtime_restart_without_terminal_event"
+            )
+        )
+        if self.recovered_orphan_count:
+            repository.save_snapshot(
+                self.sequence,
+                repository.recent_sessions(limit=1000),
+            )
 
     def apply(self, event_type, payload=None, occurred_at=None):
         with self._lock:
@@ -258,6 +269,7 @@ class DashboardProjectionEngine:
             "lastEventSequence": self.sequence,
             "currentRuntimeState": self.current_runtime_state.value,
             "memoryAssist": dict(self.memory_assist),
+            "recoveredOrphanCount": self.recovered_orphan_count,
         }
 
     def rebuild(self):

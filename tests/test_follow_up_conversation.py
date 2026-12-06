@@ -48,6 +48,7 @@ from jarvis.voice.pipeline import (
     is_unprompted_short_follow_up_noise,
     mail_reply_offer_decision,
     native_invitation_question,
+    native_execution_response,
     native_permission_question,
     runtime_result_from_plan_result,
     should_skip_embedded_google_calendar_reminder_continuation,
@@ -104,8 +105,8 @@ class TestFollowUpConversationMode(unittest.TestCase):
         """Check OpenAI STT artifacts for '응' can confirm an action."""
         self.assertEqual(confirmation_decision("嗯"), "yes")
         self.assertEqual(calendar_confirmation_decision("嗯"), "yes")
-        self.assertEqual(confirmation_decision("음?"), "yes")
-        self.assertEqual(calendar_confirmation_decision("음?"), "yes")
+        self.assertEqual(confirmation_decision("음?"), "unknown")
+        self.assertEqual(calendar_confirmation_decision("음?"), "")
 
     def test_confirmation_decision_does_not_match_short_alias_inside_words(self):
         """Check one-syllable yes aliases do not confirm unrelated words."""
@@ -882,6 +883,23 @@ class TestFollowUpConversationMode(unittest.TestCase):
         self.assertEqual("native_goal_missing_input", pending["kind"])
         self.assertEqual(("time",), pending["fields"])
 
+    def test_calendar_wait_confirmation_hold_approval_and_cancel(self):
+        from jarvis.runtime.conversation_task import (
+            CalendarConversationTask, CALENDAR_STATE_CANCELLED, CALENDAR_STATE_EXECUTING,
+            CALENDAR_STATE_WAIT_CONFIRMATION, EXECUTE_CALENDAR_TASK,
+        )
+
+        for phrase, expected in (("그래 보류", CALENDAR_STATE_CANCELLED),
+                                 ("보류 그래", CALENDAR_STATE_CANCELLED),
+                                 ("취소", CALENDAR_STATE_CANCELLED),
+                                 ("그래", CALENDAR_STATE_EXECUTING)):
+            with self.subTest(phrase=phrase):
+                task = CalendarConversationTask("calendar-test", "일정 등록",
+                                                state=CALENDAR_STATE_WAIT_CONFIRMATION)
+                result = update_calendar_conversation_task(task, phrase)
+                self.assertEqual(task.state, expected)
+                self.assertEqual(result == EXECUTE_CALENDAR_TASK, expected == CALENDAR_STATE_EXECUTING)
+
     def test_native_graph_permission_resumes_saved_session(self):
         calls = []
         completed = SimpleNamespace(
@@ -930,6 +948,83 @@ class TestFollowUpConversationMode(unittest.TestCase):
             calls[0][1]["confirmed_node_ids"],
         )
         self.assertIsNone(conversation.get_pending_clarification())
+
+    def test_automation_native_result_is_presented_as_concise_verified_response(self):
+        graph = SimpleNamespace(
+            nodes=(SimpleNamespace(
+                capability_id="automation.workflow.run",
+                inputs={"workflow_name": SimpleNamespace(value="테스트 자동화")},
+            ),)
+        )
+        execution = SimpleNamespace(graph_outputs={"primary": {
+            "execution_id": "2",
+            "workflow_id": "workflow-1",
+            "status": "SUCCESS",
+            "verified": True,
+            "provider_metadata": {"provider_checked": True},
+        }})
+
+        reply = native_execution_response(graph, execution, "ko")
+
+        self.assertEqual(
+            "테스트 자동화를 실행했습니다. n8n 실행 ID는 2입니다. 결과 검증도 완료했습니다.",
+            reply,
+        )
+        self.assertNotIn("provider_metadata", reply)
+
+    def test_automation_native_result_requires_terminal_verified_receipt(self):
+        graph = SimpleNamespace(
+            nodes=(SimpleNamespace(
+                capability_id="automation.workflow.run",
+                inputs={"workflow_name": SimpleNamespace(value="테스트 자동화")},
+            ),)
+        )
+        verified_receipt = {"execution_id": "2", "status": "SUCCESS", "verified": True}
+        cases = (
+            ("running", {**verified_receipt, "status": "RUNNING"}, ""),
+            ("failed", {**verified_receipt, "status": "FAILED"}, ""),
+            ("not verified", {**verified_receipt, "verified": False}, ""),
+            ("string flag", {**verified_receipt, "verified": "true"}, ""),
+            ("no status", {**verified_receipt, "status": None}, ""),
+            ("no execution ID", {**verified_receipt, "execution_id": ""}, ""),
+            ("execution error", verified_receipt, "VERIFICATION_FAILED"),
+        )
+        for case, receipt, error in cases:
+            with self.subTest(case=case):
+                output = {**receipt, "provider_metadata": {"internal": "fixture"}}
+                execution = SimpleNamespace(graph_outputs={"primary": output}, error=error)
+                expected = "테스트 자동화: 정상 완료를 확인하지 못했습니다."
+                if receipt["execution_id"]:
+                    expected += " n8n 실행 ID는 2입니다."
+                self.assertEqual(expected, native_execution_response(graph, execution, "ko"))
+                self.assertEqual({**receipt, "provider_metadata": {"internal": "fixture"}}, output)
+
+    def test_automation_missing_output_never_reports_completion(self):
+        graph = SimpleNamespace(
+            nodes=(SimpleNamespace(capability_id="automation.workflow.run", inputs={}),)
+        )
+        execution = SimpleNamespace(graph_outputs={}, error="INTERNAL_PROVIDER_DETAIL")
+
+        self.assertEqual(
+            "요청한 자동화: 정상 완료를 확인하지 못했습니다.",
+            native_execution_response(graph, execution, "ko"),
+        )
+        self.assertEqual(
+            "Couldn't verify that the requested automation completed successfully.",
+            native_execution_response(graph, execution, "en-US"),
+        )
+        self.assertEqual(
+            "リクエストされた自動化が正常に完了したことを確認できませんでした。",
+            native_execution_response(graph, execution, "ja-JP"),
+        )
+
+    def test_non_automation_native_response_keeps_existing_contract(self):
+        graph = SimpleNamespace(
+            nodes=(SimpleNamespace(capability_id="calendar.list_events"),)
+        )
+        execution = SimpleNamespace(graph_outputs={"primary": "일정이 없습니다."})
+
+        self.assertEqual("일정이 없습니다.", native_execution_response(graph, execution, "ko"))
 
     def test_calendar_invitation_permission_is_a_separate_second_consent(self):
         calls = []
@@ -1692,7 +1787,7 @@ class TestFollowUpConversationMode(unittest.TestCase):
         """Check natural short confirmation phrases are accepted."""
         self.assertEqual(confirmation_decision("\uc751"), "yes")
         self.assertEqual(confirmation_decision("\uc6c5"), "yes")
-        self.assertEqual(confirmation_decision("\uc74c"), "yes")
+        self.assertEqual(confirmation_decision("\uc74c"), "unknown")
         self.assertEqual(confirmation_decision("\uc5b4"), "yes")
         self.assertEqual(confirmation_decision("\ub135"), "yes")
         self.assertEqual(confirmation_decision("\uc751 \ub4f1\ub85d\ud574"), "yes")
@@ -1707,7 +1802,7 @@ class TestFollowUpConversationMode(unittest.TestCase):
         """Check Calendar conversation final confirmation accepts short variants."""
         self.assertEqual(calendar_confirmation_decision("\uc751"), "yes")
         self.assertEqual(calendar_confirmation_decision("\uc6c5"), "yes")
-        self.assertEqual(calendar_confirmation_decision("\uc74c"), "yes")
+        self.assertEqual(calendar_confirmation_decision("\uc74c"), "")
         self.assertEqual(calendar_confirmation_decision("\ub135"), "yes")
         self.assertEqual(calendar_confirmation_decision("Gr\u00f6nn"), "yes")
 

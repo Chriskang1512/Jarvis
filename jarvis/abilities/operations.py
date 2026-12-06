@@ -51,9 +51,11 @@ class CapabilityOperationMetadata:
     availability: str = "ONLINE"
     reliability_score: float = 1.0
     health_reason: str = "NONE"
+    discovery_terms: tuple[str, ...] = ()
 
     def __post_init__(self):
         object.__setattr__(self, "required_predecessors", tuple(self.required_predecessors))
+        object.__setattr__(self, "discovery_terms", tuple(self.discovery_terms))
         if not self.implementation_id:
             object.__setattr__(self, "implementation_id", f"ability:{self.capability}")
         if not self.result_equivalence_key:

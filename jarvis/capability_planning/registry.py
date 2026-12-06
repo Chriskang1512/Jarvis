@@ -38,6 +38,7 @@ READ_BACK_CAPABILITIES = {
     "calendar.update_event": "calendar.search_events",
     "mail.send": "mail.search",
     "reminder.create": "reminder.list",
+    "automation.workflow.run": "automation.execution.get",
 }
 
 
@@ -132,6 +133,26 @@ DEFAULT_SCHEMAS = {
                 "reminder", "Reminder", artifact_type="ReminderRef"
             ),
         ),
+    ),
+    "automation.workflow.run": (
+        (
+            CapabilityInputDefinition("workflow_name", "string", True),
+            CapabilityInputDefinition("inputs", "Any", False),
+            CapabilityInputDefinition("correlation_id", "string", False),
+            CapabilityInputDefinition("idempotency_key", "string", False),
+        ),
+        (CapabilityOutputDefinition("result", "WorkflowExecutionResult", artifact_type="AutomationExecutionRef"),),
+    ),
+    "automation.workflow.list": (
+        (), (CapabilityOutputDefinition("workflows", "WorkflowList"),),
+    ),
+    "automation.workflow.get": (
+        (CapabilityInputDefinition("workflow_id", "string", True),),
+        (CapabilityOutputDefinition("workflow", "WorkflowDescriptor"),),
+    ),
+    "automation.execution.get": (
+        (CapabilityInputDefinition("execution_id", "string", True),),
+        (CapabilityOutputDefinition("result", "WorkflowExecutionResult"),),
     ),
     "system.condition": (
         (
@@ -254,7 +275,11 @@ class CapabilityRegistryAdapter:
             ),
             tags=(domain, canonical_operation),
             availability=availability,
-            metadata={"adaptedFrom": original_id},
+            metadata={
+                "adaptedFrom": original_id,
+                "discoveryTerms": list(getattr(operation, "discovery_terms", ())),
+                "implementationId": str(getattr(operation, "implementation_id", "")),
+            },
         )
 
 

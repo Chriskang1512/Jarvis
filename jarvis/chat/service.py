@@ -1,5 +1,13 @@
 from jarvis.memory import ConversationContext
 from jarvis.date_calculator import current_time, get_runtime_timezone, today
+from jarvis.debug_trace import trace_event
+from jarvis.fallback_grounding import (
+    FallbackGroundingGate,
+    FallbackResponseMode,
+    grounded_recommendation,
+    grounding_prompt,
+    safe_unknown_response,
+)
 
 
 class ChatService:
@@ -24,6 +32,45 @@ class ChatService:
             voice_session=voice_session,
         )
         self.diagnostics_collector = diagnostics_collector
+        self.fallback_grounding_gate = FallbackGroundingGate()
+        self.last_fallback_resolution = None
+
+    def generate_fallback_reply(self, message, grounding_sources=(), prompt_message=None):
+        """Generate a no-plan reply only after the factual grounding gate."""
+        self.start_conversation()
+        turns = self.conversation_context.get_recent_turns()
+        resolution = self.fallback_grounding_gate.resolve(
+            message,
+            conversation_turns=turns,
+            sources=grounding_sources,
+        )
+        self.last_fallback_resolution = resolution
+        trace_event(
+            "runtime.fallback.fallback_response_started",
+            responseMode=resolution.response_mode.value,
+        )
+        if resolution.response_mode == FallbackResponseMode.SAFE_UNKNOWN:
+            reply = safe_unknown_response(resolution)
+            self.update_conversation(message, reply)
+            trace_fallback_completed(resolution)
+            return reply
+        provider_message = str(prompt_message or message)
+        if resolution.response_mode == FallbackResponseMode.GROUNDED_LLM:
+            constrained = grounded_recommendation(message, resolution)
+            if constrained:
+                self.update_conversation(message, constrained)
+                trace_event("runtime.fallback.grounded_response_generated", sourceCount=len(resolution.sources), deterministic=True)
+                trace_fallback_completed(resolution)
+                return constrained
+            reply = self.generate_reply(
+                f"{grounding_prompt(resolution)}\n\nUser Request:\n{provider_message}"
+            )
+            trace_event("runtime.fallback.grounded_response_generated", sourceCount=len(resolution.sources))
+            trace_fallback_completed(resolution)
+            return reply
+        reply = self.generate_reply(provider_message)
+        trace_fallback_completed(resolution)
+        return reply
 
     def generate_reply(self, message):
         """Build a prompt and ask the provider to generate a reply."""
@@ -174,6 +221,17 @@ def generate_provider_reply(provider, prompt):
         return provider.generate(prompt)
 
     return provider.generate_reply(prompt)
+
+
+def trace_fallback_completed(resolution):
+    trace_event(
+        "runtime.fallback.fallback_response_completed",
+        classification=resolution.classification.value,
+        groundingRequired=resolution.grounding_required,
+        groundingAvailable=resolution.grounding_available,
+        entityVerified=resolution.entity_verified,
+        responseMode=resolution.response_mode.value,
+    )
 
 
 def build_runtime_context():

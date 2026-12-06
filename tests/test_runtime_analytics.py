@@ -17,6 +17,7 @@ from jarvis.runtime_analytics import (
     metrics_to_dict,
     runtime_grade,
 )
+from jarvis.runtime_analytics.handler import event_occurred_at
 
 
 def summary(
@@ -60,6 +61,21 @@ class Event:
 
 
 class TestRuntimeAnalytics(unittest.TestCase):
+    def test_legacy_local_event_timestamp_keeps_its_local_day(self):
+        local_wall_time = datetime(2026, 10, 3, 3, 0)
+        event = BaseEvent(
+            "runtime.execution.session_completed", "runtime", "naive-local",
+            occurred_at=local_wall_time.isoformat(),
+            payload={"execution_summary": summary("naive-local").to_dict()},
+        )
+        normalized = event_occurred_at(event)
+        self.assertIsNotNone(normalized.tzinfo)
+        self.assertEqual(local_wall_time.astimezone(timezone.utc), normalized.astimezone(timezone.utc))
+
+        aggregator = RuntimeAnalyticsAggregator(InMemoryAnalyticsRepository())
+        SafeRuntimeAnalyticsHandler(aggregator).handle_event(event)
+        self.assertEqual(1, aggregator.current(normalized).total_goals)
+
     def test_memory_assist_metrics_are_observational(self):
         repository = InMemoryAnalyticsRepository()
         aggregator = RuntimeAnalyticsAggregator(repository)

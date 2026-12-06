@@ -1,0 +1,14 @@
+{
+  "id": "jarvis.plugin.mock-write",
+  "name": "Mock Write Plugin",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "entryPoint": "plugin.py",
+  "capabilities": [
+    {"id": "test.note.create", "name": "Create Mock Note", "inputSchema": {"required": ["text"], "properties": {"text": {"type": "string"}}}, "outputSchema": {"type": "object"}, "riskLevel": "write", "permissionRequirement": "confirm_required", "readOnly": false, "destructive": false, "provider": "mock-note", "discoveryTerms": ["테스트 노트", "mock note"]}
+  ],
+  "permissions": ["artifacts.write"],
+  "providers": ["mock-note"],
+  "description": "Permission boundary test Plugin.",
+  "author": "Jarvis Tests"
+}

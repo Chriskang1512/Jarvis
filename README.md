@@ -1,5 +1,13 @@
 # Jarvis
 
+## Current project status (2026-10-03)
+
+`v1.5.0` is the latest tagged release. The v1.6 Sprint 1–6 implementation is
+being preserved as a development baseline, **not** declared the final v1.6
+release: the restarted, real-voice n8n permission/execution/concise-TTS check
+and release tag remain open. See the [completed work, outstanding gates, and
+agreed next-work order](docs/v1.6-development-baseline.md).
+
 ## v1.5.0 — Living Runtime Platform
 
 Jarvis now turns verified execution experience into a safe, observable
@@ -762,7 +770,7 @@ event by reading it back before reporting success.
 
 Verified manual integration:
 
-- OAuth authentication completed for `lab810108@gmail.com`.
+- OAuth authentication completed for `user@example.com`.
 - Today query returned `2026-07-18 20:00 테스트`.
 - Next week query returned `2026-07-19 15:00 테스트1`.
 - Full regression test suite passes: `624 tests OK (skipped=2)`.

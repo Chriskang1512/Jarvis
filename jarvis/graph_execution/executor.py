@@ -158,6 +158,7 @@ class CapabilityExecutionAdapter:
     def read_back(self, node, inputs, outputs, *, capability_id):
         handler = self.handlers.get(capability_id)
         payload = {
+            **dict(inputs),
             "requested": dict(inputs),
             "result": dict(outputs),
             "sourceCapabilityId": node.capability_id,

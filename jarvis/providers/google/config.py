@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 GOOGLE_CALENDAR_READONLY_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
 GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar"
+GOOGLE_CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events"
 GOOGLE_CONTACTS_READONLY_SCOPE = "https://www.googleapis.com/auth/contacts.readonly"
 GOOGLE_CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts"
 GOOGLE_GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
@@ -13,6 +14,7 @@ GOOGLE_GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 ALLOWED_SPRINT_17_SCOPES = frozenset({
     GOOGLE_CALENDAR_READONLY_SCOPE,
     GOOGLE_CALENDAR_SCOPE,
+    GOOGLE_CALENDAR_EVENTS_SCOPE,
     GOOGLE_CONTACTS_READONLY_SCOPE,
     GOOGLE_CONTACTS_SCOPE,
     GOOGLE_GMAIL_READONLY_SCOPE,
@@ -48,6 +50,8 @@ def missing_required_scopes(required_scopes, granted_scopes):
         if scope in granted:
             continue
         if scope == GOOGLE_CALENDAR_READONLY_SCOPE and GOOGLE_CALENDAR_SCOPE in granted:
+            continue
+        if scope == GOOGLE_CALENDAR_EVENTS_SCOPE and GOOGLE_CALENDAR_SCOPE in granted:
             continue
         if scope == GOOGLE_CONTACTS_READONLY_SCOPE and GOOGLE_CONTACTS_SCOPE in granted:
             continue

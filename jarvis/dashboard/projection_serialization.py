@@ -30,6 +30,7 @@ def session_to_dict(value):
         "executionMode": value.execution_mode,
         "graphOrigin": value.graph_origin,
         "projectionSource": value.projection_source,
+        "terminalReason": value.terminal_reason,
     }
 
 
@@ -100,6 +101,7 @@ def session_from_dict(value):
         execution_mode=value.get("executionMode", "UNKNOWN"),
         graph_origin=value.get("graphOrigin", "UNKNOWN"),
         projection_source=value.get("projectionSource", "UNKNOWN"),
+        terminal_reason=value.get("terminalReason", ""),
     )
 
 

@@ -1,0 +1,14 @@
+{
+  "id": "com.example.my-plugin",
+  "name": "My Jarvis Plugin",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "entryPoint": "plugin.py",
+  "capabilities": [
+    {"id": "example.read", "name": "Example read", "discoveryTerms": ["example"]}
+  ],
+  "permissions": [],
+  "providers": [],
+  "description": "Starter Plugin API v1 package",
+  "author": "Your name"
+}

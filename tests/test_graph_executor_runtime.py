@@ -86,6 +86,22 @@ def node_output(node_id, key, expected_type="Any"):
 
 
 class TestGraphExecutorRuntime(unittest.TestCase):
+    def test_read_back_preserves_write_inputs_at_provider_top_level(self):
+        seen = []
+        adapter = CapabilityExecutionAdapter(
+            handlers={"calendar.search_events": lambda payload: seen.append(payload) or {"events": []}}
+        )
+        adapter.read_back(
+            SimpleNamespace(capability_id="calendar.create_event"),
+            {"date": "2026-08-11", "time": "15:00:00", "title": "테스트"},
+            {"event": {"id": "event-1"}},
+            capability_id="calendar.search_events",
+        )
+        self.assertEqual("2026-08-11", seen[0]["date"])
+        self.assertEqual("15:00:00", seen[0]["time"])
+        self.assertEqual("2026-08-11", seen[0]["requested"]["date"])
+        self.assertEqual("event-1", seen[0]["result"]["event"]["id"])
+
     def test_adapter_preserves_provider_error_code_for_runtime_response(self):
         class FailingContactsAbility:
             id = "contacts"

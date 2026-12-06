@@ -2,8 +2,8 @@
 
 ## Status
 
-Accepted as a v1.5 release contract. Runtime implementation is deferred to a
-post-v1.5 sprint so the validated Release Candidate is not expanded.
+Accepted and implemented by Jarvis v1.6 Sprint 1. The v1.5 contract remains
+the authority for Runtime behavior.
 
 ## Context
 
@@ -104,6 +104,15 @@ unsupported input do not imply Permission denial.
   Runtime feature.
 - A future implementation must add contract, serialization, resume, privacy,
   and E2E tests before enabling the state in production.
+
+## v1.6 Sprint 1 implementation
+
+- `jarvis.input_resolution` owns the typed contract, deterministic resolver
+  chain, clarification store, resume semantics, and resolution analytics.
+- `NativePlanningCoordinator` enforces the Planner hard gate.
+- Runtime observability exposes resolution lifecycle events and the Dashboard
+  Input Resolution projection.
+- Permission remains downstream and is not represented by `InputResolution`.
 
 ## Out of scope for v1.5
 

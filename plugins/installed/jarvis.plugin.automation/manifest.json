@@ -1,0 +1,17 @@
+{
+  "id": "jarvis.plugin.automation",
+  "name": "External Automation",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "entryPoint": "plugin.py",
+  "capabilities": [
+    {"id":"automation.workflow.list","name":"List workflows","inputSchema":{},"outputSchema":{"type":"WorkflowList"},"riskLevel":"sensitive_read","permissionRequirement":"safe","readOnly":true,"provider":"n8n"},
+    {"id":"automation.workflow.get","name":"Get workflow","inputSchema":{"workflow_id":{"type":"string"}},"outputSchema":{"type":"WorkflowDescriptor"},"riskLevel":"sensitive_read","permissionRequirement":"safe","readOnly":true,"provider":"n8n"},
+    {"id":"automation.workflow.run","name":"Run workflow","inputSchema":{"workflow_name":{"type":"string"},"inputs":{"type":"object"}},"outputSchema":{"type":"WorkflowExecutionResult"},"riskLevel":"external_write","permissionRequirement":"confirm_required","readOnly":false,"destructive":false,"provider":"n8n","discoveryTerms":["자동화 실행","워크플로우 실행","run automation"]},
+    {"id":"automation.execution.get","name":"Get execution","inputSchema":{"execution_id":{"type":"string"}},"outputSchema":{"type":"WorkflowExecutionResult"},"riskLevel":"sensitive_read","permissionRequirement":"safe","readOnly":true,"provider":"n8n"}
+  ],
+  "permissions": ["automation.read", "automation.execute", "network.outbound", "secrets.read", "settings.read"],
+  "providers": ["n8n"],
+  "description": "Provider-neutral external automation bridge backed by n8n.",
+  "author": "Jarvis"
+}

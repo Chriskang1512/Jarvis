@@ -299,7 +299,14 @@ class SemanticVerifier:
         if node.capability_id == "mail.send":
             status = str(flattened.get("status", "")).lower()
             message_id = flattened.get("messageId", flattened.get("message_id"))
-            if not message_id or status not in {"sent", "delivered", "queued"}:
+            provider_verified = (
+                flattened.get("success") is True
+                and flattened.get("verified") is True
+            )
+            if not message_id or (
+                status not in {"sent", "delivered", "queued"}
+                and not provider_verified
+            ):
                 return VerificationResult(
                     VerificationStatus.FAILED,
                     VerificationLevel.SEMANTIC,
@@ -311,6 +318,8 @@ class SemanticVerifier:
                 )
         for key, expected in inputs.items():
             if key not in self.COMPARABLE_FIELDS or expected in (None, ""):
+                continue
+            if isinstance(expected, str) and expected.startswith("__") and expected.endswith("__"):
                 continue
             aliases = {
                 "time": ("time", "start_time", "startTime"),

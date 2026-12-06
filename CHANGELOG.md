@@ -1,8 +1,79 @@
 # Changelog
 
+## Jarvis v1.6 development baseline — not yet released
+
+- Sprint 1–6 implementation and the related bugfixes are collected on the
+  development branch. See [current status and next gates](docs/v1.6-development-baseline.md).
+- Sprint 6 adds provider-neutral `automation.workflow.*` capabilities and an
+  n8n Plugin behind Core-owned workflow resolution, permission, execution,
+  verification, and memory contracts (ADR 0051).
+- The offline suite covers permission, fake automation execution, verification,
+  and concise replies. A separately authorized live voice check is pending.
+- This baseline commit is **not** the v1.6 release/tag. The final voice gate
+  and release decision remain pending.
+- Revalidated 1,333 Jarvis tests (1 skipped), excluding two unrelated
+  Screen Macro/Maple user tests. Corrected legacy timezone-free EventBus
+  timestamp interpretation in Analytics so a KST midnight crossing does not
+  misfile completed goals under the following UTC day.
+
+## Jarvis v1.6 Sprint 4 — Google Workspace Plugin Extraction
+
+- Extracted Google Contacts, Calendar, and Gmail runtime ownership from Core bootstrap into the installable `jarvis.plugin.google-workspace` production package.
+- Preserved existing semantic Capability IDs and Planner/Validator/Permission ordering while moving ten execution handlers and ownership records to Plugin Registry.
+- Reused the existing Google Provider/Auth library through read-only Plugin settings; credentials remain outside package and Dashboard output.
+- Added recoverable Provider failure isolation, Google auth/provider health, capability domain counts, and lifecycle observability.
+- Added 13 extraction scenarios for install, ownership, read/write permission behavior, entity binding, disable, uninstall, reinstall, integrity, and failure isolation.
+- Aligned production OAuth with `calendar.events`, Contacts, `gmail.readonly`, and `gmail.send`; added transactional credential backup/re-authorization and actual granted-scope verification.
+
+## Jarvis v1.6 Sprint 3 — Plugin Packaging & Developer Experience
+
+- Added typed installation metadata, SHA-256 integrity, SemVer/API checks, read-only dependency inspection, and conflict detection.
+- Added atomic install, lifecycle management, uninstall, candidate smoke loading, update switching, and last-known-good rollback without deleting historical Core data.
+- Added `python main.py plugin validate|doctor|install|update|uninstall`, Plugin Doctor, developer test harness, and Plugin API v1 template.
+- Expanded Dashboard Plugin Manager with health, permissions, dependencies, enable/disable, and installed-package uninstall.
+- Automatic dependency installation, Marketplace, signing, per-Plugin environments, and sandboxing remain deferred.
+
+## Orphan Runtime Projection Recovery bugfix
+
+- Runtime startup now converts persisted non-terminal Dashboard projections to `Interrupted` with reason `runtime_restart_without_terminal_event` instead of presenting them as live work.
+- Interrupted sessions freeze elapsed time at recovery and are excluded from running-session statistics.
+- WebSocket disconnect now disables Dashboard interaction controls, reports OFFLINE, removes stale live Runtime presentation, and freezes elapsed time until a fresh connection and projection reload succeed.
+- Turn Lock hard-timeout watchdog remains a separately tracked follow-up and was not broadened in this fix.
+
+## Entity Boundary & Capability Input Binding bugfix
+
+- Split compact Korean meeting phrases such as `민수만나기` into the person surface `민수` and event title `민수 만나기` before Capability binding.
+- `contacts.search` now receives only the person span while `calendar.create_event` receives the independent event title and the contact node output.
+- Surface-only entities are marked `provider_required` with non-certain Planner confidence; only canonical entity IDs are marked verified.
+
+## Conversational Fallback Factual Grounding bugfix
+
+- Added a typed no-plan fallback classifier and factual grounding gate, independent of Input Resolution and the v1.6 Sprint 2 Plugin Platform.
+- Factual requests without verified evidence now return `SAFE_UNKNOWN` without invoking the LLM; unverified Memory is not accepted as factual authority.
+- Added entity/evidence matching, deterministic evidence-bounded list recommendations, prompt grounding rules, timeline events, Dashboard analytics, seven runtime evidence scenarios, and regression tests.
+
 ## [Unreleased]
 
 ### Added
+
+- Jarvis v1.6 Sprint 2 SDK / Plugin Platform with typed manifests, Plugin API
+  v1 compatibility, authoritative lifecycle Registry, secure local discovery,
+  dynamic Capability registration, enable/disable, and failure isolation.
+- Planner-neutral Plugin Capability discovery through the existing Capability
+  Registry, TaskGraph Validator, Permission gate, and GraphExecutor path.
+- External read-only System Info Plugin plus mock write, broken, invalid, and
+  incompatible Plugin fixtures covering platform acceptance and security.
+- Plugin lifecycle EventBus traces and Dashboard inventory/status projection.
+- Jarvis v1.6 Sprint 1 Unified Input Resolution Engine with typed status,
+  reason, candidate, confidence, provenance, Goal, and Session contracts.
+- Official `WAITING_FOR_CLARIFICATION` Runtime state and same-Goal resume for
+  short clarification answers before normal intent parsing.
+- Planner hard gate that accepts only `RESOLVED` Goals while keeping TaskGraph
+  validation and Permission as independent downstream safety layers.
+- Deterministic Missing Input, Entity, Temporal, STT Confidence, and Reference
+  resolution foundations with unsafe fallback blocking for write targets.
+- Input Resolution Dashboard card, lifecycle timeline events, and clarification
+  quality/latency analytics.
 
 - Sprint 20 `MemoryManager` as the structured entry point for Working,
   Long-term, and Preference Memory.
@@ -36,6 +107,14 @@
   conversation path instead of misclassifying them as failed real-time lookups.
 - Added a specific confirmation sentence when the default Weather location
   preference is saved.
+
+### Known Issues
+
+- Full filesystem-based unittest discovery also finds the untracked user files
+  `tests/test_maple_scheduler_bot.py` and `tests/test_screen_macro.py`. Their
+  corresponding packages are not present in this repository, so those two
+  non-Sprint tests fail during import. The Git-tracked Jarvis regression suite
+  is unaffected.
 
 ## [v1.1.0-wake-input] - 2026-07-27
 
@@ -290,7 +369,7 @@
   for Voice, so `Calendar -> Mail -> WAIT_CONFIRM -> 응` resumes the same task.
 - Accepted the common Korean STT `보내러` variant in Calendar-to-Mail routing.
 - Kept recipient clarification state for Calendar-to-Mail goals so a short
-  answer such as `아야` is resolved instead of discarded as follow-up noise.
+  answer such as `민수` is resolved instead of discarded as follow-up noise.
 
 ### Compatibility
 
@@ -540,7 +619,7 @@
 
 ### Verified
 
-- OAuth completed against the real account `lab810108@gmail.com`.
+- OAuth completed against the real account `user@example.com`.
 - Today query returned `2026-07-18 20:00 테스트`.
 - Next week query returned `2026-07-19 15:00 테스트1`.
 - Sensitive credential files are ignored by git.
@@ -1465,3 +1544,10 @@ OS schedulers, background daemons, notifications, and automatic voice playback.
 - `기억해 VOO 투자`가 Invest가 아니라 Memory로 가도록 수정
 - 없는 번호의 메모 삭제 시 예외 메시지 처리
 - 자연어 삭제 명령 개선
+## Jarvis v1.6 Sprint 5 — Plugin Trust & Permission Hardening
+
+- Added typed Plugin trust, permission scope, grant state, decision, and capability risk contracts.
+- Core policy now overrides Plugin-declared risk and permission metadata before dispatch.
+- Added permission-aware SDK facades, per-Plugin filesystem isolation, persisted trust/grants, blocked lifecycle, permission-delta update rejection, Dashboard visibility, and audit events.
+- Hardened Google Workspace reference policy and malicious Plugin regression scenarios.
+- Fixed optional Calendar participant binding so generic event titles do not inject a false `contacts.search` node before the write permission gate.

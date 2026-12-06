@@ -10,9 +10,10 @@ if str(PROJECT_ROOT) not in sys.path:
 from jarvis.config.loader import ConfigurationLoader
 from jarvis.providers.google.auth import GoogleAuthManager
 from jarvis.providers.google.config import (
-    GOOGLE_CALENDAR_SCOPE,
+    GOOGLE_CALENDAR_EVENTS_SCOPE,
     GOOGLE_CONTACTS_SCOPE,
-    GOOGLE_GMAIL_MODIFY_SCOPE,
+    GOOGLE_GMAIL_READONLY_SCOPE,
+    GOOGLE_GMAIL_SEND_SCOPE,
     GoogleProviderConfig,
 )
 from jarvis.providers.google.errors import GoogleProviderError
@@ -25,9 +26,10 @@ def main():
         credentials_path=config.calendar.google_credentials_path,
         client_secret_path=config.calendar.google_client_secret_path,
         scopes=(
-            GOOGLE_CALENDAR_SCOPE,
+            GOOGLE_CALENDAR_EVENTS_SCOPE,
             GOOGLE_CONTACTS_SCOPE,
-            GOOGLE_GMAIL_MODIFY_SCOPE,
+            GOOGLE_GMAIL_READONLY_SCOPE,
+            GOOGLE_GMAIL_SEND_SCOPE,
         ),
         timezone=config.calendar.timezone,
     )

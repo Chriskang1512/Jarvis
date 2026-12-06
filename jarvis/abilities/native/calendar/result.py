@@ -36,6 +36,8 @@ class CalendarResult(BaseAbilityResult):
     timestamp: str = ""
     message: str = ""
     date: str = ""
+    verified: bool = False
+    event_id: str = ""
 
     def __post_init__(self):
         """Fill derived defaults."""

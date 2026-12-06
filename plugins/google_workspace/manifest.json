@@ -1,0 +1,23 @@
+{
+  "id": "jarvis.plugin.google-workspace",
+  "name": "Google Workspace",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "entryPoint": "plugin.py",
+  "capabilities": [
+    {"id":"contacts.search","name":"Search Google Contacts","inputSchema":{"query":{"type":"string"}},"outputSchema":{"type":"ContactResult"},"riskLevel":"read","permissionRequirement":"safe","readOnly":true,"provider":"google-contacts","discoveryTerms":["연락처 찾기","contact search"]},
+    {"id":"contacts.get","name":"Get Google Contact","inputSchema":{"query":{"type":"string"}},"outputSchema":{"type":"ContactResult"},"riskLevel":"read","permissionRequirement":"safe","readOnly":true,"provider":"google-contacts"},
+    {"id":"calendar.search_events","name":"List Google Calendar Events","inputSchema":{},"outputSchema":{"type":"CalendarResult"},"riskLevel":"read","permissionRequirement":"safe","readOnly":true,"provider":"google-calendar","discoveryTerms":["오늘 일정","일정 보여줘"]},
+    {"id":"calendar.get_event","name":"Get Google Calendar Event","inputSchema":{},"outputSchema":{"type":"CalendarResult"},"riskLevel":"read","permissionRequirement":"safe","readOnly":true,"provider":"google-calendar"},
+    {"id":"calendar.create_event","name":"Create Google Calendar Event","inputSchema":{},"outputSchema":{"type":"CalendarResult"},"riskLevel":"write","permissionRequirement":"confirm_required","readOnly":false,"destructive":false,"provider":"google-calendar"},
+    {"id":"calendar.update_event","name":"Update Google Calendar Event","inputSchema":{},"outputSchema":{"type":"CalendarResult"},"riskLevel":"write","permissionRequirement":"confirm_required","readOnly":false,"destructive":false,"provider":"google-calendar"},
+    {"id":"calendar.delete_event","name":"Delete Google Calendar Event","inputSchema":{},"outputSchema":{"type":"CalendarResult"},"riskLevel":"destructive","permissionRequirement":"confirm_required","readOnly":false,"destructive":true,"provider":"google-calendar"},
+    {"id":"mail.search","name":"Search Gmail","inputSchema":{},"outputSchema":{"type":"MailResult"},"riskLevel":"read","permissionRequirement":"safe","readOnly":true,"provider":"google-gmail","discoveryTerms":["최근 메일","메일 검색"]},
+    {"id":"mail.get","name":"Read Gmail Message","inputSchema":{},"outputSchema":{"type":"MailResult"},"riskLevel":"read","permissionRequirement":"safe","readOnly":true,"provider":"google-gmail"},
+    {"id":"mail.send","name":"Send Gmail","inputSchema":{},"outputSchema":{"type":"MailSendResult"},"riskLevel":"write","permissionRequirement":"confirm_required","readOnly":false,"destructive":false,"provider":"google-gmail"}
+  ],
+  "permissions": ["contacts.read", "calendar.read", "calendar.write", "mail.read", "mail.send", "network.outbound", "secrets.read", "settings.read"],
+  "providers": ["google-contacts", "google-calendar", "google-gmail"],
+  "description": "Production Google Contacts, Calendar, and Gmail adapters over Jarvis shared providers.",
+  "author": "Jarvis"
+}

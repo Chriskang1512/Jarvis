@@ -54,6 +54,9 @@ class RulePlanner:
         text = request.goal.original_input
         pattern = detect_pattern(text)
         if not pattern:
+            dynamic = match_dynamic_capability(request, text)
+            if dynamic is not None:
+                return plan_dynamic_capability(self, request, dynamic, started)
             return result_without_graph(
                 request,
                 PlannerStatus.UNSUPPORTED,
@@ -68,7 +71,7 @@ class RulePlanner:
                 policy_block,
                 started,
             )
-        needed = capabilities_for_pattern(pattern, text)
+        needed = capabilities_for_pattern(pattern, text, request.semantic_context)
         missing_capabilities = [
             capability
             for capability in needed
@@ -117,17 +120,13 @@ class RulePlanner:
             planner_type=PlannerType.RULE,
             model_id=self.PLANNER_VERSION,
             capability_snapshot_id=request.capability_snapshot.snapshot_id,
-            confidence=1.0 if report.is_valid else 0.0,
+            confidence=planning_confidence(pattern, request) if report.is_valid else 0.0,
             assumptions=collect_assumptions(request),
             warnings=tuple(issue.message for issue in report.warnings),
             diagnostics=diagnostics(
                 request,
                 started,
-                tuple(
-                    node.capability_id
-                    for node in graph.nodes
-                    if node.capability_id
-                ),
+                tuple(node.capability_id for node in graph.nodes if node.capability_id),
                 routing_reason(pattern),
                 validation_issues=tuple(issue.code for issue in report.errors),
             ),
@@ -135,6 +134,104 @@ class RulePlanner:
         )
 
 
+def match_dynamic_capability(request, text):
+    normalized = str(text or "").casefold()
+    matches = []
+    for descriptor in request.capability_snapshot.capabilities:
+        terms = tuple(descriptor.metadata.get("discoveryTerms", ()))
+        score = max((len(str(term)) for term in terms if str(term).casefold() in normalized), default=0)
+        if score:
+            matches.append((score, descriptor.capability_id, descriptor))
+    return max(matches, default=(0, "", None))[2]
+
+
+def plan_dynamic_capability(planner, request, descriptor, started):
+    missing = []
+    inputs = {}
+    for definition in descriptor.input_schema:
+        if descriptor.capability_id == "automation.workflow.run" and definition.name == "workflow_name":
+            workflow_name = extract_workflow_name(request.goal.original_input)
+            if workflow_name:
+                inputs[definition.name] = literal_binding(workflow_name, definition.value_type)
+                continue
+        slot = request.semantic_context.slots.get(definition.name)
+        if slot is not None:
+            inputs[definition.name] = InputBinding(
+                BindingSourceType.CONTEXT_SLOT,
+                source_key=definition.name,
+                expected_type=definition.value_type,
+            )
+        elif definition.default_value is not None:
+            inputs[definition.name] = InputBinding(
+                BindingSourceType.LITERAL,
+                value=definition.default_value,
+                expected_type=definition.value_type,
+            )
+        elif definition.is_required:
+            missing.append(MissingInput(descriptor.capability_id, definition.name, "Required Plugin capability input."))
+    if missing:
+        return PlannerResult(
+            PlannerStatus.NEEDS_USER_INPUT, None, PlannerType.RULE,
+            planner.PLANNER_VERSION, request.capability_snapshot.snapshot_id, 0.0,
+            missing_inputs=tuple(missing),
+            diagnostics=diagnostics(request, started, (), "dynamic_capability_missing_input"),
+        )
+    outputs = {
+        definition.name: OutputDefinition(definition.name, definition.value_type)
+        for definition in descriptor.output_schema
+    }
+    output_key = next(iter(outputs), "result")
+    if not outputs:
+        outputs[output_key] = OutputDefinition(output_key, "Any")
+    node = TaskNode(
+        f"node-1-{descriptor.domain}-{descriptor.operation}",
+        NodeType.CAPABILITY,
+        descriptor.capability_id,
+        descriptor.operation,
+        inputs=inputs,
+        outputs=outputs,
+        permission_requirement=descriptor.permission_requirement,
+    )
+    graph = NativeTaskGraph(
+        f"graph-{uuid4()}", request.goal.goal_id, "conversation",
+        nodes=(node,),
+        outputs=(GraphOutput("primary", node.node_id, output_key, outputs[output_key].value_type),),
+        metadata={},
+    )
+    graph = planner.metadata_enricher.enrich(
+        graph, request, planner_type=PlannerType.RULE,
+        planner_version=planner.PLANNER_VERSION,
+    )
+    mappings = map_success_criteria(request, (node,), graph.outputs[0])
+    report = planner.validator.validate(
+        graph, request.capability_snapshot, goal=request.goal,
+        mappings=mappings,
+        max_nodes=request.planning_policy.max_nodes,
+    )
+    return PlannerResult(
+        PlannerStatus.PLANNED if report.is_valid else PlannerStatus.INVALID,
+        graph if report.is_valid else None,
+        PlannerType.RULE, planner.PLANNER_VERSION,
+        request.capability_snapshot.snapshot_id,
+        1.0 if report.is_valid else 0.0,
+        diagnostics=diagnostics(
+            request, started, (descriptor.capability_id,),
+            "dynamic_plugin_capability",
+            validation_issues=tuple(issue.code for issue in report.errors),
+        ),
+        success_criteria_mappings=mappings,
+    )
+
+
+def extract_workflow_name(text):
+    """Preserve the user-facing workflow name; never invent a provider ID."""
+    value = str(text or "").strip()
+    value = re.sub(
+        r"\s*(?:를|을)?\s*(?:실행|돌려)\s*(?:해\s*줘|해\s*주세요|해)?[.!?]?\s*$",
+        "",
+        value,
+    )
+    return value.strip()
 def detect_pattern(text):
     normalized = str(text or "").lower()
     has_condition = any(
@@ -172,12 +269,13 @@ def detect_pattern(text):
     return ""
 
 
-def capabilities_for_pattern(pattern, text=""):
+def capabilities_for_pattern(pattern, text="", context=None):
     capabilities = {
         "weather": ("weather.get_forecast",),
         "calendar_summary": ("calendar.search_events", "system.format_result"),
         "contacts_search": ("contacts.search",),
         "calendar_create": ("calendar.create_event",),
+        "mail_send": ("mail.send",),
         "conditional_reminder": (
             "weather.get_forecast",
             "system.condition",
@@ -191,7 +289,7 @@ def capabilities_for_pattern(pattern, text=""):
             "mail.send",
         ),
     }[pattern]
-    if pattern == "calendar_create" and extract_person(text):
+    if pattern == "calendar_create" and calendar_bound_person(context, text):
         return ("contacts.search", "calendar.create_event")
     return capabilities
 
@@ -256,12 +354,16 @@ def required_missing_inputs(pattern, request):
         )
         require(capability, "date", slot(context, "date") or context.temporal.date)
     if pattern == "contacts_search":
-        require("contacts.search", "query", extract_person(text))
+        require("contacts.search", "query", bound_person(context, text))
     if pattern == "calendar_create":
         require("calendar.create_event", "time", slot(context, "time") or context.temporal.time)
-        if extract_person(text):
-            require("contacts.search", "query", extract_person(text))
-        require("calendar.create_event", "title", extract_title(text))
+        if calendar_bound_person(context, text):
+            require("contacts.search", "query", calendar_bound_person(context, text))
+        require("calendar.create_event", "title", bound_event_title(context, text))
+    if pattern == "mail_send":
+        require("mail.send", "recipient", mail_recipient(context, text))
+        require("mail.send", "subject", mail_subject(context, text))
+        require("mail.send", "body", mail_body(context, text))
     if pattern == "conditional_reminder":
         require("reminder.create", "datetime", reminder_datetime(request))
         require("reminder.create", "message", reminder_message(text))
@@ -279,7 +381,7 @@ def required_missing_inputs(pattern, request):
 
 
 def build_pattern_graph(pattern, request):
-    node_specs = capabilities_for_pattern(pattern, request.goal.original_input)
+    node_specs = capabilities_for_pattern(pattern, request.goal.original_input, request.semantic_context)
     nodes = []
     edges = []
     context = request.semantic_context
@@ -322,6 +424,14 @@ def build_pattern_graph(pattern, request):
                     "requiresSingleResult": (
                         capability_id == "contacts.search"
                         and pattern == "calendar_create"
+                    ),
+                    "entityResolution": (
+                        "provider_required"
+                        if capability_id == "contacts.search"
+                        and not person_entity_verified(
+                            context, bound_person(context, text)
+                        )
+                        else "verified"
                     ),
                 },
             )
@@ -508,7 +618,7 @@ def rule_inputs(pattern, capability_id, context, text, prior_nodes):
         if "오후" in text:
             values["time_range"] = literal_binding("afternoon", "string")
     elif capability_id == "contacts.search":
-        values["query"] = literal_binding(extract_person(text), "string")
+        values["query"] = literal_binding(bound_person(context, text), "string")
     elif capability_id == "calendar.create_event":
         values["date"] = context_or_literal_binding(
             context, "date", context.temporal.date, "string"
@@ -516,8 +626,8 @@ def rule_inputs(pattern, capability_id, context, text, prior_nodes):
         values["time"] = context_or_literal_binding(
             context, "time", context.temporal.time, "string"
         )
-        values["title"] = literal_binding(extract_title(text), "string")
-        if prior_nodes and extract_person(text):
+        values["title"] = literal_binding(bound_event_title(context, text), "string")
+        if prior_nodes and calendar_bound_person(context, text):
             source = prior_nodes[-1]
             values["participants"] = node_binding(
                 source, "contacts", "ContactList"
@@ -555,6 +665,11 @@ def rule_inputs(pattern, capability_id, context, text, prior_nodes):
                 prior_nodes[-1], "events", "CalendarEventList"
             )
     elif capability_id == "mail.send":
+        if pattern == "mail_send":
+            values["recipient"] = literal_binding(mail_recipient(context, text), "string")
+            values["subject"] = literal_binding(mail_subject(context, text), "string")
+            values["body"] = literal_binding(mail_body(context, text), "string")
+            return values
         values["recipient"] = literal_binding(extract_person(text), "string")
         values["subject"] = literal_binding("일정 변경 안내", "string")
         values["body"] = literal_binding(
@@ -904,3 +1019,178 @@ def collect_assumptions(request):
             )
         )
     return tuple(assumptions)
+
+
+def normalize_person_boundary(value):
+    """Remove event-intent suffixes captured as part of a Korean person name."""
+    cleaned = str(value or "").strip()
+    return re.sub(
+        r"(?:\s*(?:만나기|만남|만나기로|만나는))+$",
+        "",
+        cleaned,
+    ).strip()
+
+
+def semantic_person(context):
+    """Prefer typed person slots/entities and preserve their semantic boundary."""
+    for key in ("person", "contact", "participant", "participants"):
+        item = context.slots.get(key)
+        if item is None:
+            continue
+        value = item.value
+        if isinstance(value, (list, tuple)):
+            value = value[0] if value else ""
+        normalized = normalize_person_boundary(value)
+        if normalized:
+            return normalized
+    for entity in context.entities:
+        if entity.entity_type in {"person", "contact"}:
+            normalized = normalize_person_boundary(entity.value)
+            if normalized:
+                return normalized
+    return ""
+
+
+def bound_person(context, text):
+    """Return only the person span used by contacts.search."""
+    return semantic_person(context) or normalize_person_boundary(extract_person(text))
+
+
+def calendar_bound_person(context, text):
+    """Bind a Calendar participant only from a typed entity or meeting language.
+
+    A plain event title such as ``테스트 일정`` is not a contact candidate.
+    """
+    typed = semantic_person(context) if context is not None else ""
+    if typed:
+        return typed
+    compact = re.sub(r"\s+", "", str(text or ""))
+    if not any(token in compact for token in ("만나기", "만남", "만나기로", "만나는", "만날")) \
+            and not explicitly_invites_attendees(text):
+        return ""
+    return normalize_person_boundary(extract_person(text))
+
+
+def bound_event_title(context, text):
+    """Build the calendar title separately from the contact query binding."""
+    person = calendar_bound_person(context, text)
+    title_slot = context.slots.get("title") or context.slots.get("event_title")
+    if title_slot is not None and str(title_slot.value or "").strip():
+        title = str(title_slot.value).strip()
+        if person and title in {"만나기", "만남", f"{person}만나기"}:
+            return f"{person} 만나기"
+        return title
+    return f"{person} 만나기" if person else extract_title(text)
+
+
+def person_entity_verified(context, person):
+    """A surface string is not a verified entity without a canonical ID."""
+    if not person:
+        return False
+    return any(
+        entity.entity_type in {"person", "contact"}
+        and normalize_person_boundary(entity.value) == person
+        and bool(entity.entity_id)
+        for entity in context.entities
+    )
+
+
+def planning_confidence(pattern, request):
+    """Avoid certainty while a required contact still needs provider resolution."""
+    if pattern == "calendar_create":
+        person = calendar_bound_person(
+            request.semantic_context,
+            request.goal.original_input,
+        )
+        if person and not person_entity_verified(request.semantic_context, person):
+            return 0.85
+    return 1.0
+
+
+_legacy_detect_pattern_for_binding = detect_pattern
+_legacy_extract_person_for_binding = extract_person
+_legacy_extract_title_for_binding = extract_title
+
+
+def detect_pattern(text):
+    """Recognize canonical Korean planner phrases before legacy aliases."""
+    normalized = str(text or "").casefold()
+    compact = re.sub(r"\s+", "", normalized)
+    legacy_pattern = _legacy_detect_pattern_for_binding(text)
+    if legacy_pattern in {
+        "conditional_reminder",
+        "conditional_calendar_update_mail",
+    }:
+        return legacy_pattern
+    if "메일" in compact and any(token in compact for token in ("보내줘", "보내", "전송해", "발송해")):
+        return "mail_send"
+    if any(
+        token in compact
+        for token in ("일정등록해야", "일정등록해", "일정생성해야", "약속등록해야")
+    ) and "일정을" not in compact:
+        return "calendar_create"
+    if any(token in compact for token in ("연락처", "주소록")):
+        return "contacts_search"
+    return legacy_pattern
+
+
+def mail_recipient(context, text):
+    for key in ("recipient", "recipients"):
+        value = slot(context, key)
+        if value:
+            return str(value)
+    compact = re.sub(r"\s+", "", str(text or ""))
+    if any(token in compact for token in ("내메일로", "나에게", "나한테", "내게")):
+        return "__SELF__"
+    return extract_person(text)
+
+
+def mail_subject(context, text):
+    for key in ("subject", "title"):
+        value = slot(context, key)
+        if value:
+            return str(value)
+    match = re.search(r"(.+?)\s*메일\s*(?:보내|전송|발송)", str(text or ""))
+    value = str(match.group(1) if match else "테스트").strip()
+    value = re.sub(r"^(?:내\s*메일로|나에게|나한테|내게)\s*", "", value).strip()
+    return value or "테스트"
+
+
+def mail_body(context, text):
+    for key in ("body", "content", "message"):
+        value = slot(context, key)
+        if value:
+            return str(value)
+    return mail_subject(context, text)
+
+
+def extract_person(text):
+    """Extract a person span without swallowing the adjacent meeting intent."""
+    raw = str(text or "")
+    match = re.search(
+        r"([가-힣A-Za-z]{1,20}?)(?:와|과|랑|이랑)?\s*(?:만나기|만남|만나기로|만나는)",
+        raw,
+    )
+    if match:
+        return normalize_person_boundary(match.group(1))
+    return normalize_person_boundary(_legacy_extract_person_for_binding(raw))
+
+
+def extract_title(text):
+    """Keep the event title distinct from the contact search value."""
+    raw = str(text or "")
+    person = extract_person(raw)
+    if person and any(token in raw for token in ("만나기", "만남", "만나기로", "만나는")):
+        return f"{person} 만나기"
+    match = re.search(r"(.+?)\s*일정\s*(?:을\s*)?(?:등록|생성|추가|만들)", raw)
+    if match:
+        title = match.group(1).strip()
+        title = re.sub(r"^(?:오늘|내일|모레)\s*", "", title)
+        title = re.sub(
+            r"^(?:(?:오전|오후)\s*)?\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?(?:에)?\s*",
+            "",
+            title,
+        )
+        if title:
+            return title
+    return _legacy_extract_title_for_binding(text)

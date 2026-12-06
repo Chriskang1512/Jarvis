@@ -347,9 +347,34 @@ class TestReliableGraphExecution(unittest.TestCase):
             {},
             {"message": {"messageId": "m-1", "status": "draft"}},
         )
+        provider_verified = verifier.verify(
+            node,
+            {"recipient": "__SELF__"},
+            {
+                "message": {
+                    "success": True,
+                    "verified": True,
+                    "message_id": "m-2",
+                    "recipient": "authenticated@example.com",
+                },
+            },
+        )
+        provider_unverified = verifier.verify(
+            node,
+            {},
+            {
+                "message": {
+                    "success": True,
+                    "verified": False,
+                    "message_id": "m-3",
+                },
+            },
+        )
 
         self.assertEqual(VerificationStatus.PASSED, passed.status)
         self.assertEqual(VerificationStatus.FAILED, failed.status)
+        self.assertEqual(VerificationStatus.PASSED, provider_verified.status)
+        self.assertEqual(VerificationStatus.FAILED, provider_unverified.status)
 
     def test_retry_exhausted_and_checkpoint_history_restore(self):
         node = TaskNode(
